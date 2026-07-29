@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>Sample.AppDomain</AssemblyName>
+    <RootNamespace>Sample.AppDomains</RootNamespace>
+    <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;SYSLIB0051;CS0618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Net4x.AppDomain\Net4x.AppDomain.csproj" />
+    <ProjectReference Include="..\..\Net4x.Runtime.Remoting\Net4x.Runtime.Remoting.csproj" />
+  </ItemGroup>
+
+  <!-- Stage the domain host where HostLocator probes for it. Built with an explicit MSBuild call
+       rather than a build-ordering ProjectReference: the host is a net8.0 exe we launch and never
+       reference, and the NuGet tooling strips reference-only ProjectReferences when it rewrites
+       this file. Without the build, the copy would silently stage nothing. -->
+  <Target Name="StageDomainHost" AfterTargets="Build">
+    <!-- Restore as well as Build: the host is not a ProjectReference, so restoring this project does
+         not restore it, and a clean tree would fail with NETSDK1004. -->
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\..\Net4x.AppDomain.Host\Net4x.AppDomain.Host.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(Configuration)" />
+    <ItemGroup>
+      <DomainHostFiles Include="$(MSBuildThisFileDirectory)..\..\Net4x.AppDomain.Host\bin\$(Configuration)\net8.0\**\*" />
+    </ItemGroup>
+    <Error Condition="'@(DomainHostFiles)' == ''"
+           Text="Net4x.AppDomain.Host produced no output for $(Configuration); child domains cannot start." />
+    <Copy SourceFiles="@(DomainHostFiles)" DestinationFolder="$(OutDir)tools\net8.0\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

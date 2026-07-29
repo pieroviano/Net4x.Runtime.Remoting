@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>Net4x.AppDomain.Tests</AssemblyName>
+    <RootNamespace>Net4x.AppDomains.Tests</RootNamespace>
+    <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;SYSLIB0051;CS0618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Net4x.AppDomain\Net4x.AppDomain.csproj" />
+    <ProjectReference Include="..\Net4x.Runtime.Remoting\Net4x.Runtime.Remoting.csproj" />
+    <!-- Build ordering only. The host is a net8.0 exe and is launched, never referenced. -->
+  </ItemGroup>
+
+  <!-- HostLocator probes "tools/net8.0" next to the library, so stage the host's whole output there
+       (it needs its runtimeconfig.json and deps.json to be executable, not just the dll).
+
+       The host is built with an explicit MSBuild call rather than a build-ordering ProjectReference:
+       it is a net8.0 exe that we launch and never reference, and a ProjectReference here would also be
+       removed the next time the NuGet tooling rewrites this file. Without the build, the copy below
+       would silently stage nothing and every domain test would fail to start a child. -->
+  <Target Name="StageDomainHost" AfterTargets="Build">
+    <!-- Restore as well as Build: the host is not a ProjectReference, so restoring this project does
+         not restore it, and a clean tree would fail with NETSDK1004. -->
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Host\Net4x.AppDomain.Host.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(Configuration)" />
+    <ItemGroup>
+      <DomainHostFiles Include="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Host\bin\$(Configuration)\net8.0\**\*" />
+    </ItemGroup>
+    <Error Condition="'@(DomainHostFiles)' == ''"
+           Text="Net4x.AppDomain.Host produced no output for $(Configuration); child domains cannot start." />
+    <Copy SourceFiles="@(DomainHostFiles)" DestinationFolder="$(OutDir)tools\net8.0\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

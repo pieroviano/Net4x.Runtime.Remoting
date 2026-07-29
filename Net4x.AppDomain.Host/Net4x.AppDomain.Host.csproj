@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.props" Condition="Exists('$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.props')" />
+    <PropertyGroup>
+        <PackageOutputPath>$(SolutionDir)Packages/</PackageOutputPath>
+        <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+        <Version>$(VersionPrefix).$(VersionSuffix)</Version>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net8.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <AssemblyName>Net4x.AppDomain.Host</AssemblyName>
+        <RootNamespace>Net4x.AppDomains.Host</RootNamespace>
+        <IsPackable>true</IsPackable>
+        <PackageId>Net4x.AppDomain.Host</PackageId>
+        <Description>The host program for a Net4x.AppDomain child application domain. One process is started per domain.</Description>
+        <PackageTags>appdomain;isolation;process;remoting;netstandard</PackageTags>
+        <InvariantGlobalization>true</InvariantGlobalization>
+        <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;CS0618</NoWarn>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Net4x.NuGetUtility" Version="$(NuGetUtilityVersion)" PrivateAssets="All" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Net4x.AppDomain\Net4x.AppDomain.csproj" />
+    </ItemGroup>
+    <!-- This package delivers a program to run, not an assembly to compile against, so nothing goes in
+         lib/. A referenced Exe in lib/ would also arrive without its runtimeconfig.json and could not be
+         started. The whole output goes to tools/net8.0 instead, and build/*.targets copies it into the
+         consumer's output directory where HostLocator looks for it. -->
+    <PropertyGroup>
+        <!-- This package delivers a program to run, not an assembly to compile against, so nothing goes
+             in lib/. A referenced Exe there would also arrive without the runtimeconfig.json that
+             "dotnet exec" needs. -->
+        <BuildOutputTargetFolder>tools</BuildOutputTargetFolder>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <!-- NU5128: no lib/ folder for the declared framework, which is intentional here. -->
+        <NoWarn>$(NoWarn);NU5128</NoWarn>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackDomainHostRuntimeFiles</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+    <!--
+        The compiled dll reaches tools/ via BuildOutputTargetFolder, but it cannot start on its own: it
+        needs its runtimeconfig.json, deps.json and dependency assemblies, none of which belong to the
+        build-output item set. They are added here rather than through a static glob because a static
+        <None Include="$(OutputPath)**\*" /> is evaluated before the build produces anything, so a clean
+        build would pack an empty package (NU5017).
+    -->
+    <Target Name="PackDomainHostRuntimeFiles">
+        <ItemGroup>
+            <_DomainHostRuntimeFile Include="$(OutputPath)**\*" Exclude="$(OutputPath)**\*.pdb;$(OutputPath)Net4x.AppDomain.Host.dll" />
+            <TfmSpecificPackageFile Include="@(_DomainHostRuntimeFile)" PackagePath="tools/$(TargetFramework)/%(RecursiveDir)%(Filename)%(Extension)" />
+        </ItemGroup>
+    </Target>
+    <!--
+        Pack the host's ENTIRE output directory: the dll alone cannot start. It needs its
+        runtimeconfig.json, its deps.json, and its dependency assemblies, none of which are part of the
+        build-output item set.
+
+        The glob has to happen inside a target. A static <None Include="$(OutputPath)**\*" /> is
+        evaluated before the build has produced anything, so a clean build would pack an empty package
+        and fail with NU5017. GenerateNuspec runs after the build, so the directory is populated by then.
+    -->
+    <Target Name="PackDomainHostOutput" BeforeTargets="GenerateNuspec">
+        <Error Condition="!Exists('$(OutputPath)Net4x.AppDomain.Host.dll')" Text="No host output at '$(OutputPath)'; the packaged host could not be started." />
+        <ItemGroup>
+            <None Include="$(OutputPath)**\*" Exclude="$(OutputPath)**\*.pdb" Pack="true" PackagePath="tools\$(TargetFramework)\" Visible="false" />
+        </ItemGroup>
+    </Target>
+    <ItemGroup>
+        <None Include="build\Net4x.AppDomain.Host.targets" Pack="true" PackagePath="build\" Visible="true" />
+    </ItemGroup>
+    <PropertyGroup>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+    </PropertyGroup>
+    <ItemGroup>
+        <Content Include="README.md" Link="README.md" Pack="true" PackagePath="\README.md" />
+        <Content Include="$(SolutionDir)License.txt" Link="License.txt" Pack="true" PackagePath="\License.txt" Condition="Exists('$(SolutionDir)License.txt')" />
+    </ItemGroup>
+    <Import Project="$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets" Condition="Exists('$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets')" />
+</Project>

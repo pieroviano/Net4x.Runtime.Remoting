@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.props" Condition="Exists('$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.props')" />
+    <PropertyGroup>
+        <PackageOutputPath>$(SolutionDir)Packages/</PackageOutputPath>
+        <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+        <Version>$(VersionPrefix).$(VersionSuffix)</Version>
+        <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+        <RootNamespace>System.Runtime.Remoting</RootNamespace>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <AssemblyName>Net4x.Runtime.Remoting</AssemblyName>
+        <PackageId>Net4x.Runtime.Remoting</PackageId>
+        <Description>A practical System.Runtime.Remoting compatibility layer for .NET Standard 2.0 and .NET 8+.</Description>
+        <PackageTags>remoting;marshalbyrefobject;rpc;netstandard;compatibility</PackageTags>
+        <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;CS0618</NoWarn>
+    </PropertyGroup>
+    <ItemGroup>
+        <InternalsVisibleTo Include="Net4x.Runtime.Remoting.Tests" />
+    </ItemGroup>
+    <!-- Spike 0.5: Reflection.Emit and ArrayPool are NOT part of netstandard2.0.
+	     See docs/spikes/M0-results.md. -->
+    <ItemGroup>
+        <PackageReference Include="System.Reflection.Emit" Version="4.7.0" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
+        <PackageReference Include="System.Reflection.Emit.ILGeneration" Version="4.7.0" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
+        <PackageReference Include="System.Buffers" Version="$(Net35BuffersVersion).$(VersionBuildSuffix)" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
+        <PackageReference Include="Net4x.NuGetUtility" Version="$(NuGetUtilityVersion)" PrivateAssets="All" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
+    </ItemGroup>
+    <PropertyGroup>
+        <PackageReadmeFile>README.md</PackageReadmeFile>
+    </PropertyGroup>
+    <ItemGroup>
+        <Content Include="README.md" Link="README.md" Pack="true" PackagePath="\README.md" />
+        <Content Include="$(SolutionDir)License.txt" Link="License.txt" Pack="true" PackagePath="\License.txt" Condition="Exists('$(SolutionDir)License.txt')" />
+    </ItemGroup>
+    <Import Project="$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets" Condition="Exists('$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets')" />
+</Project>

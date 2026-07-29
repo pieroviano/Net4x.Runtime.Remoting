@@ -1,0 +1,22 @@
+<Project>
+
+  <!--
+    Deploys the domain host into the consuming application's output directory.
+
+    A child domain is started with "dotnet exec Net4x.AppDomain.Host.dll", which needs the host's
+    runtimeconfig.json sitting next to the dll. NuGet copies only the .dll out of lib/, and never copies
+    tools/ to the output directory at all, so without this target a consumer would get a host that
+    cannot start.
+
+    The layout matches what HostLocator probes: "<output>/tools/net8.0/Net4x.AppDomain.Host.dll".
+  -->
+  <ItemGroup>
+    <_Net4xAppDomainHostFiles Include="$(MSBuildThisFileDirectory)../tools/net8.0/**/*" />
+    <None Include="@(_Net4xAppDomainHostFiles)"
+          Link="tools/net8.0/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          Visible="false"
+          Pack="false" />
+  </ItemGroup>
+
+</Project>

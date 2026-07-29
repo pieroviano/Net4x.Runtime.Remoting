@@ -1,0 +1,137 @@
+# CLAUDE.md
+
+Guidance for working in this repository.
+
+## What this is
+
+Two libraries that restore .NET Framework-only capabilities on .NET Standard 2.0 / .NET 8+:
+
+* **Net4x.Runtime.Remoting** — a `System.Runtime.Remoting` compatibility layer. Keeps the public API,
+  replaces the transport (framed duplex TCP) and the serializer (a `[Serializable]`-aware binary
+  formatter), and substitutes `Reflection.Emit` proxies for the CLR's transparent proxies.
+* **Net4x.AppDomain** — classic `AppDomain` isolation where each domain is a separate OS process,
+  communicating over the remoting layer.
+
+```
+Net4x.Runtime.Remoting/        netstandard2.0;net8.0   packable   RootNamespace = System.Runtime.Remoting
+Net4x.AppDomain/               netstandard2.0          packable   RootNamespace = System
+Net4x.AppDomain.Host/          net8.0 exe              ships in tools/ of Net4x.AppDomain
+Net4x.Runtime.Remoting.Tests/  net8.0 xunit            53 tests
+Net4x.AppDomain.Tests/         net8.0 xunit            24 tests, each spawns real child processes
+samples/                       Sample.Contracts / Sample.Server / Sample.Client
+docs/                          STATUS.md, spikes/M0-results.md
+```
+
+## Build and verify
+
+```powershell
+dotnet build Net4x.Runtime.Remoting.slnx -c Debug
+dotnet test  Net4x.Runtime.Remoting.Tests\Net4x.Runtime.Remoting.Tests.csproj
+dotnet test  Net4x.AppDomain.Tests\Net4x.AppDomain.Tests.csproj
+pwsh -File   samples\run-cross-process-sample.ps1        # exit code 0 = all checks passed
+```
+
+Run all four before claiming a change works. The unit tests alone will not catch a broken cross-process
+path: the sample and the domain tests are the ones that start real processes.
+
+## Non-obvious constraints
+
+These caused real bugs during development. Verify before assuming otherwise.
+
+### Type names the platform already owns
+
+`System.AppDomain`, `System.AppDomainSetup`, `System.AppDomainUnloadedException` and
+`System.Runtime.Remoting.ObjectHandle` **exist** on the target frameworks and must never be redefined —
+doing so produces `CS0433` in consumer code. `CrossAppDomainDelegate` and `AppDomainInitializer` are
+absent on both and are declared here. Everything else under `System.Runtime.Remoting.*` is free.
+Measured results: `docs/spikes/M0-results.md`.
+
+### A proxy can only intercept overridable members
+
+`IsVirtual` alone is **not** the test — an implicit interface implementation is compiled `virtual final`
+and cannot be overridden either. Use `ProxyFactory.IsOverridable` (virtual && !final).
+
+A non-overridable member cannot be guarded: `DefineMethodOverride` against a non-virtual method fails at
+`CreateTypeInfo()` with `TypeLoadException`, and a `new` member is never reached through a base-typed
+reference. So the factory rejects the contract at creation time and names every offender. Interface slots
+are separately re-implemented, so interface-typed calls are always intercepted even when the class member
+is sealed.
+
+### Reflection.Emit is not in netstandard2.0
+
+`AssemblyBuilder`, `TypeBuilder`, `ILGenerator`, `OpCodes` and `ArrayPool<T>` all need explicit
+`PackageReference`s on that TFM. Already wired in `Net4x.Runtime.Remoting.csproj`.
+
+### Types that cannot cross a process boundary
+
+`Assembly`, `AppDomainSetup`, evidence, and — less obviously — **`AssemblyName`**, whose `GetObjectData`
+throws `PlatformNotSupportedException` off .NET Framework. Marshal assembly identities as `string` full
+names and rebuild them on the far side.
+
+`MarshalByRefObject.InitializeLifetimeService` and `GetLifetimeService` throw
+`PlatformNotSupportedException`, including when an override calls `base`. `LifetimeServices.GetLease`
+calls the override itself and catches that.
+
+### Emitted method bodies
+
+Always `box` into `object[]` and `unbox.any` out. `unbox.any` behaves like `castclass` for reference
+types, so it is the only form that is also correct for generic parameters. A generic method's table entry
+is the **open definition**; close it at the call site with `ProxyRuntime.CloseGenericMethod`, or the
+server receives an unbound `T` whose parameter types have no resolvable names.
+
+### Type names in the wire format
+
+The assembly qualifier goes **after** any array / byref / pointer suffix. `System.Int32, Asm[]` resolves
+back to `int`, not `int[]` — this silently corrupted every array payload until it was fixed. See
+`TypeNameHelper.AppendTypeName`.
+
+### Callback routing
+
+A peer with no receiver channel marshals objects under a bare uri with no scheme, so there is nothing to
+dial. `ConnectionContext` publishes the connection a call arrived on, and such a reference binds its
+calls back to it. A reference that *does* carry a channel url is dialed normally, so a third-party
+reference is not misrouted. This is what lets clients receive callbacks with no listening port.
+
+### Windows argument quoting
+
+A path argument ending in `\` escapes its own closing quote and swallows everything after it. Use
+`DomainProcess.Quote`, which doubles the trailing backslash run.
+
+### stdout in the domain host is a protocol
+
+`Net4x.AppDomain.Host` prints exactly one `READY <port> <uri>` line. Host diagnostics go to **stderr**;
+a stray `Console.WriteLine` before the handshake breaks domain startup.
+
+## Conventions
+
+* **Comments explain *why*, never *what*.** Most comments here record a constraint that is not visible
+  from the code — a platform limitation, or the reason an obvious alternative does not work. Match that.
+* **Fail loudly at the earliest point.** The recurring theme: a silent wrong answer is worse than an
+  exception. Proxy creation rejects un-interceptable contracts; the deserializer rejects cycles it cannot
+  reconstruct; `HostLocator` reports every path it tried.
+* **Error messages name the fix.** Include the offending type or member and what to do about it.
+* Nullable reference types are enabled in the libraries, disabled in tests and samples.
+* Tests disable xunit parallelisation — both libraries keep process-wide state (registered channels,
+  identity tables).
+
+## Build infrastructure caveat
+
+`Directory.Nuget.Props` is **generated** by the `Net4x.NuGetUtility` tooling, which also rewrites the
+`.csproj` files. It has twice stripped `ProjectReference` items that the build needs — if compilation
+suddenly fails with "type or namespace does not exist", check whether a project reference vanished.
+
+`Directory.Build.Props` carries a hand-written guard against the tooling emitting a malformed
+`VersionPrefix` (it produced `..0`, which fails restore for every project). Do not remove it without
+checking what the generated value is.
+
+Because the tooling removes build-ordering `ProjectReference`s, `Net4x.AppDomain.Tests` builds the domain
+host with an explicit `<MSBuild>` task rather than a reference.
+
+## Documentation
+
+* `README.md` — how to replace the .NET Framework-only features, with every required source change.
+* `docs/STATUS.md` — current state, verified results, bugs found and fixed. Update after material work.
+* `docs/spikes/M0-results.md` — measured platform behaviour. The source of truth for the constraints
+  above; re-measure rather than assume.
+* `IMPLEMENTATION-PLAN.md` files — the plan each library was built from, including decisions and their
+  rationale.
