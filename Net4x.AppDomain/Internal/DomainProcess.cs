@@ -193,6 +193,29 @@ namespace Net4x.AppDomains.Internal
             return false;
         }
 
+        /// <summary>
+        /// Whether the child is gone, allowing <paramref name="grace"/> for its exit to become
+        /// observable.
+        /// </summary>
+        /// <remarks>
+        /// A crashing child breaks the socket before the operating system reports the process as
+        /// exited. A bare <see cref="HasExited"/> taken the instant a call fails therefore usually
+        /// answers "still running", which is what made the caller's translation of a dead connection
+        /// into <see cref="AppDomainUnloadedException"/> a race it normally lost.
+        /// </remarks>
+        public bool HasExitedWithin(TimeSpan grace)
+        {
+            try
+            {
+                return _process.HasExited
+                    || _process.WaitForExit((int)Math.Max(0, grace.TotalMilliseconds));
+            }
+            catch (InvalidOperationException)
+            {
+                return true;   // no process associated any more, so it is certainly not running
+            }
+        }
+
         public void KillNow()
         {
             try
@@ -209,18 +232,37 @@ namespace Net4x.AppDomains.Internal
         /// Quotes a command-line argument.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// A directory path routinely ends with a separator, and on Windows a trailing backslash
         /// escapes the closing quote — so <c>"C:\dir\"</c> arrives as <c>C:\dir" …</c> and swallows
         /// everything after it. The run of trailing backslashes has to be doubled.
+        /// </para>
+        /// <para>
+        /// An embedded quote needs the same treatment for the same reason: unescaped, it ends the
+        /// argument early and everything after it is parsed as further arguments. A friendly name comes
+        /// from the caller, so <c>CreateChildDomain("x\" --config evil.config")</c> would otherwise
+        /// inject a host option.
+        /// </para>
         /// </remarks>
         internal static string Quote(string value)
         {
-            var trailingBackslashes = 0;
-            while (trailingBackslashes < value.Length &&
-                   value[value.Length - 1 - trailingBackslashes] == '\\')
-                trailingBackslashes++;
+            var quoted = new StringBuilder(value.Length + 2).Append('"');
+            var backslashes = 0;
 
-            return "\"" + value + new string('\\', trailingBackslashes) + "\"";
+            foreach (var c in value)
+            {
+                if (c == '\\') { backslashes++; continue; }
+
+                if (c == '"')
+                    // A quote is literal only if every backslash ahead of it is escaped as well.
+                    quoted.Append('\\', backslashes * 2 + 1).Append('"');
+                else
+                    quoted.Append('\\', backslashes).Append(c);
+
+                backslashes = 0;
+            }
+
+            return quoted.Append('\\', backslashes * 2).Append('"').ToString();
         }
 
         private static int CurrentProcessId()

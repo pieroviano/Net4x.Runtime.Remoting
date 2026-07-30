@@ -32,7 +32,11 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
             "System.Activities.Presentation.WorkflowDesigner",
             "System.Resources.ResourceSet",
             "System.Data.DataSet",           // typed-dataset gadget; allow explicitly if genuinely needed
+            "System.Data.DataTable",         // the same family: each is an entry point on its own
+            "System.Data.DataView",
+            "System.Data.DataViewManager",
             "System.Security.Principal.WindowsIdentity",
+            "System.Security.Principal.WindowsPrincipal",
             "System.CodeDom.Compiler.TempFileCollection",
             "System.IO.FileSystemInfo",
             "System.Runtime.Remoting.ObjRef+Gadget",
@@ -65,8 +69,14 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
 
         private static bool IsDenied(Type type, bool allowDelegate)
         {
-            var name = type.FullName;
-            if (name != null && DenyList.Contains(name)) return true;
+            // The base chain, not just this type's own name. The list names the type that makes a
+            // gadget work, and a subclass is the same gadget with a different name. Matching FullName
+            // alone also made the FileSystemInfo entry inert: it is abstract, so no type that could
+            // ever be constructed carried that exact name, while FileInfo and DirectoryInfo — the two
+            // a payload would actually use — went straight through.
+            for (var current = type; current != null; current = current.BaseType)
+                if (current.FullName is { } name && DenyList.Contains(name)) return true;
+
             foreach (var b in DenyBaseTypes)
                 if (b.IsAssignableFrom(type)) return true;
             // Delegates reached through an object graph are a gadget-chain step and stay denied. The

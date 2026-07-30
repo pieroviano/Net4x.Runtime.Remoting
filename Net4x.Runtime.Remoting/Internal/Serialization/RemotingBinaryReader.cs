@@ -20,6 +20,10 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
         private readonly HashSet<int> _pending = new();
         private readonly List<Type> _types = new();
         private readonly List<object> _deserializationCallbacks = new();
+        private int _depth;
+
+        /// <summary>The CLR's own limit, so a larger rank is corrupt rather than merely unsupported.</summary>
+        private const int MaxArrayRank = 32;
 
         public RemotingBinaryReader(Stream stream, SerializationContext ctx)
         {
@@ -48,6 +52,25 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
         }
 
         public object? ReadValue()
+        {
+            // Depth is stack depth, and the sender picks it. Unbounded, a small payload of nested
+            // arrays overflows the stack, which is uncatchable and takes the process with it.
+            if (++_depth > _ctx.MaxDepth)
+                throw new SerializationException(
+                    $"This payload nests more than {_ctx.MaxDepth} levels deep and was rejected before it " +
+                    "could overflow the stack. If a graph this deep is legitimate, raise " +
+                    "RemotingConfiguration.MaxGraphDepth on both ends of the call.");
+            try
+            {
+                return ReadValueCore();
+            }
+            finally
+            {
+                _depth--;
+            }
+        }
+
+        private object? ReadValueCore()
         {
             var tag = _r.ReadByte();
             switch (tag)
@@ -88,7 +111,7 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
                 case Tag.ByteArray:
                     {
                         var slot = Reserve();
-                        var len = ReadVarInt();
+                        var len = ReadCount();
                         return Fill(slot, _r.ReadBytes(len));
                     }
 
@@ -135,7 +158,7 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
             var uri = _r.ReadString();
             var processId = _r.ReadString();
             var typeName = _r.ReadString();
-            var count = ReadVarInt();
+            var count = ReadCount();
             var ifaces = new string[count];
             for (var i = 0; i < count; i++) ifaces[i] = _r.ReadString();
 
@@ -185,9 +208,22 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
 
             if (form == DelegateForm.Static)
             {
+                // The general path denies delegates because one reached through a graph is a gadget
+                // step. This record is that path's exception, so it has to carry its own limit: a
+                // static delegate is rebuilt from a method identity the *sender* chose, and anything
+                // that invokes it while the graph is still being built — a collection's comparer, most
+                // obviously — calls whatever they picked. A child domain runs at Full and needs this
+                // for DoCallBack; a network endpoint has no business rebuilding one.
+                if (_ctx.FilterLevel != System.Runtime.Remoting.Channels.TypeFilterLevel.Full)
+                    throw new SerializationException(
+                        "A delegate bound to a static method cannot be reconstructed at " +
+                        "TypeFilterLevel.Low: it would let the sender choose a method for this process " +
+                        "to hold and, if the graph invokes it, to run. Set typeFilterLevel=\"Full\" only " +
+                        "if both ends of this channel are trusted.");
+
                 var declaring = ReadTypeRef();
                 var methodName = _r.ReadString();
-                var parameterCount = ReadVarInt();
+                var parameterCount = ReadCount();
                 var parameterTypes = new Type[parameterCount];
                 for (var i = 0; i < parameterCount; i++)
                     parameterTypes[i] = _ctx.ResolveType(_r.ReadString());
@@ -226,13 +262,28 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
             var slot = Reserve();
             var elementType = ReadTypeRef();
             var rank = _r.ReadByte();
+            if (rank == 0 || rank > MaxArrayRank)
+                throw new SerializationException(
+                    $"Corrupt payload: array rank {rank} is outside the 1..{MaxArrayRank} the runtime supports.");
 
+            var remaining = Remaining();
             var lengths = new int[rank];
             var lowers = new int[rank];
+            long declaredElements = 1;
+
             for (var d = 0; d < rank; d++)
             {
-                lengths[d] = ReadVarInt();
-                lowers[d] = ReadVarInt();
+                lengths[d] = ReadCount();
+                lowers[d] = ReadVarInt();          // an offset, not a size: not a count to bound
+
+                // Checked inside the loop, and never allowed past the bound: it is the product that
+                // gets allocated, and thirty-two dimensions of a few million each would overflow the
+                // multiplication and wrap back into a number that looks reasonable.
+                declaredElements *= lengths[d];
+                if (remaining >= 0 && declaredElements > remaining)
+                    throw new SerializationException(
+                        $"Corrupt payload: declares an array of {declaredElements} elements but only " +
+                        $"{remaining} bytes remain.");
             }
 
             var allZeroLower = true;
@@ -274,7 +325,7 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
         {
             var slot = Reserve();
             var type = ReadTypeRef();
-            var count = ReadVarInt();
+            var count = ReadCount();
 
             var instance = ObjectFactory.CreateUninitialized(type);
             Fill(slot, instance);
@@ -314,7 +365,7 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
             var type = ReadTypeRef();
             var fullTypeName = _r.ReadString();
             var assemblyName = _r.ReadString();
-            var count = ReadVarInt();
+            var count = ReadCount();
 
             var info = new SerializationInfo(type, new FormatterConverter());
             info.FullTypeName = fullTypeName;
@@ -435,6 +486,36 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
             var type = _ctx.ResolveType(name, allowDelegate);
             _types.Add(type);
             return type;
+        }
+
+        /// <summary>
+        /// Reads a count of elements or members and checks it against what is left in the payload.
+        /// </summary>
+        /// <remarks>
+        /// Every element costs at least one byte on the wire, so a count larger than the bytes remaining
+        /// cannot be honest. Without this, ten bytes can claim a hundred million elements and the reader
+        /// allocates for all of them before discovering the stream is empty — an amplification factor of
+        /// ten million, reachable before a single type is named.
+        /// </remarks>
+        private int ReadCount()
+        {
+            var count = ReadVarInt();
+            if (count < 0)
+                throw new SerializationException($"Corrupt payload: negative element count {count}.");
+
+            var remaining = Remaining();
+            if (remaining >= 0 && count > remaining)
+                throw new SerializationException(
+                    $"Corrupt payload: declares {count} elements but only {remaining} bytes remain.");
+
+            return count;
+        }
+
+        /// <summary>Bytes left in the payload, or -1 when the stream cannot say.</summary>
+        private long Remaining()
+        {
+            var stream = _r.BaseStream;
+            return stream.CanSeek ? stream.Length - stream.Position : -1;
         }
 
         private int ReadVarInt()

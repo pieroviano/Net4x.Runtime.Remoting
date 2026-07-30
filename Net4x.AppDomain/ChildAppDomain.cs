@@ -76,11 +76,18 @@ namespace System
         public object CreateInstanceAndUnwrap(string assemblyName, string typeName)
             => CreateInstanceAndUnwrap(assemblyName, typeName, null);
 
+        /// <remarks>
+        /// The domain keeps a reference to whatever it creates — the call that made it has returned,
+        /// and nothing else in the child necessarily refers to it, so without that a worker could be
+        /// collected mid-session. Nothing reclaims it automatically either: a lease is only created
+        /// when something asks for one, so an object nobody asks about is never reaped. A long-lived
+        /// domain that creates a worker per unit of work must call <see cref="Release"/>.
+        /// </remarks>
         public object CreateInstanceAndUnwrap(string assemblyName, string typeName, object?[]? args)
         {
             EnsureAlive();
             AllowRepliesFrom(assemblyName);
-            return Guarded(() => _controller.CreateInstance(assemblyName, typeName, args));
+            return GuardedInstance(() => _controller.CreateInstance(assemblyName, typeName, args), typeName);
         }
 
         /// <summary>
@@ -112,7 +119,7 @@ namespace System
         public object CreateInstanceFromAndUnwrap(string assemblyFile, string typeName, object?[]? args)
         {
             EnsureAlive();
-            return Guarded(() => _controller.CreateInstanceFrom(assemblyFile, typeName, args));
+            return GuardedInstance(() => _controller.CreateInstanceFrom(assemblyFile, typeName, args), typeName);
         }
 
         /// <summary>
@@ -130,6 +137,30 @@ namespace System
             var type = typeof(T);
             AllowRepliesFrom(type);
             return (T)CreateInstanceAndUnwrap(type.Assembly.GetName().Name!, type.FullName!, args);
+        }
+
+        /// <summary>
+        /// Releases an instance the domain created, so the domain can collect it.
+        /// </summary>
+        /// <remarks>
+        /// A domain holds every worker it hands back: the call that created it has returned, and
+        /// nothing else in the child necessarily refers to it. That is the right default — a worker
+        /// disappearing mid-session would be far worse — but it means a domain that creates a worker
+        /// per unit of work needs a way to say it is finished with one.
+        /// </remarks>
+        /// <returns>False if the domain no longer knows about it.</returns>
+        public bool Release(MarshalByRefObject instance)
+        {
+            if (instance == null) throw new ArgumentNullException(nameof(instance));
+            EnsureAlive();
+
+            var uri = Runtime.Remoting.RemotingServices.GetObjRefForProxy(instance)?.URI;
+            if (uri == null)
+                throw new ArgumentException(
+                    "That object is not a reference to anything in this domain: it carries no remoting " +
+                    "identity, so it was never created by CreateInstanceAndUnwrap.", nameof(instance));
+
+            return (bool)Guarded(() => _controller.ReleaseInstance(uri))!;
         }
 
         /// <summary>Runs a callback inside the domain.</summary>
@@ -295,14 +326,34 @@ namespace System
             {
                 return call();
             }
-            catch (RemotingException) when (_process.HasExited)
+            catch (RemotingConnectionException)
             {
+                // Only a connection failure is worth waiting on. A dispatch failure — "no object is
+                // published at …" — arrives as a plain RemotingException and proves the domain is
+                // alive, so it rethrows immediately rather than paying the grace period below.
+                //
+                // Deciding inside the handler rather than in a filter, because the answer needs that
+                // short wait: the socket breaks before the process is observably gone.
+                if (!_process.HasExitedWithin(DeathGrace)) throw;
+
                 OnProcessExited();
                 throw new AppDomainUnloadedException(
                     $"Application domain '{FriendlyName}' terminated while the call was in progress " +
                     $"(process {_process.ProcessId}).");
             }
         }
+
+        /// <summary>How long to wait for a suspected death to become observable. See <see cref="Guarded"/>.</summary>
+        private static readonly TimeSpan DeathGrace = TimeSpan.FromSeconds(1);
+
+        /// <summary>
+        /// <see cref="Guarded"/> for the construction calls, whose classic signature promises an object.
+        /// A null answer means the child built nothing yet reported success; saying so here beats handing
+        /// back a null the caller will dereference somewhere else entirely.
+        /// </summary>
+        private object GuardedInstance(Func<object?> call, string typeName)
+            => Guarded(call) ?? throw new RemotingException(
+                $"Application domain '{FriendlyName}' returned no instance when constructing '{typeName}'.");
 
         public override string ToString() => $"ChildAppDomain({FriendlyName}, pid {_process.ProcessId})";
     }

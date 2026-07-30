@@ -116,6 +116,44 @@ namespace System.Runtime.Remoting
             set => Net4x.Runtime.Remoting.Internal.Dispatch.ServerDispatcher.DefaultFilterLevel = value;
         }
 
+        /// <summary>
+        /// How deeply an object graph may nest before the serializer rejects it. Default 128.
+        /// </summary>
+        /// <remarks>
+        /// Serialization is recursive on both sides, so this is a bound on stack depth. Without it a
+        /// sender picks the depth, and roughly a quarter of a megabyte of nested arrays overflows the
+        /// receiver's stack — which cannot be caught, so the process dies before any handler,
+        /// <see cref="Channels.TypeFilterLevel"/> check or uri lookup runs. Raise this only for a
+        /// genuinely deep graph, such as a long linked list serialized node by node; the failure names
+        /// this property so the fix is obvious from the message.
+        /// </remarks>
+        public static int MaxGraphDepth
+        {
+            get => _maxGraphDepth;
+            set => _maxGraphDepth = value > 0
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "The maximum graph depth must be positive.");
+        }
+
+        private static int _maxGraphDepth = 128;
+
+        /// <summary>
+        /// The largest frame the transport will read or send, in bytes. Default 64 MB.
+        /// </summary>
+        /// <remarks>
+        /// The outermost guard on the transport: it decides how much of a frame is read before anything
+        /// else looks at it, so a corrupt or hostile length prefix cannot turn into an unbounded
+        /// allocation. Raise it for an endpoint that genuinely moves large payloads, lower it for one
+        /// that never does — a smaller limit is a smaller thing to absorb from an unauthenticated peer.
+        /// </remarks>
+        public static int MaxFrameLength
+        {
+            get => Net4x.Runtime.Remoting.Internal.Transport.FramedConnection.MaxFrameLength;
+            set => Net4x.Runtime.Remoting.Internal.Transport.FramedConnection.MaxFrameLength = value > 0
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "The maximum frame length must be positive.");
+        }
+
         // ---------------------------------------------------------------- registration
 
         public static void RegisterWellKnownServiceType(Type type, string objectUri, WellKnownObjectMode mode)

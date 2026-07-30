@@ -27,10 +27,24 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
             writer.WriteGraph(graph);
         }
 
+        /// <summary>
+        /// Reads a graph. A stream that cannot report its length is buffered first.
+        /// </summary>
+        /// <remarks>
+        /// The reader bounds every declared count against the bytes remaining, which it can only know
+        /// on a seekable stream. Buffering rather than silently dropping the bound matters: the
+        /// unbounded case is exactly the one the bound exists for, and a caller handing over a network
+        /// stream would have no way to tell that the protection had switched itself off.
+        /// </remarks>
         public object? Deserialize(Stream stream)
         {
-            var reader = new RemotingBinaryReader(stream, CreateContext());
-            return reader.ReadGraph();
+            if (stream.CanSeek)
+                return new RemotingBinaryReader(stream, CreateContext()).ReadGraph();
+
+            using var buffered = new MemoryStream();
+            stream.CopyTo(buffered);
+            buffered.Position = 0;
+            return new RemotingBinaryReader(buffered, CreateContext()).ReadGraph();
         }
 
         public byte[] SerializeToArray(object? graph)

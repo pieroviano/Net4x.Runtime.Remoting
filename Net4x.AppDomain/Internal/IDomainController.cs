@@ -25,6 +25,16 @@ namespace Net4x.AppDomains.Internal
 
         object CreateInstanceFrom(string assemblyFile, string typeName, object?[]? args);
 
+        /// <summary>
+        /// Drops the domain's reference to an instance it created, and unpublishes it.
+        /// </summary>
+        /// <remarks>
+        /// The domain has to hold a created worker — the call that produced it is long gone, and
+        /// nothing else in that process necessarily refers to it. Without this a domain that creates a
+        /// worker per unit of work accumulates every one of them for as long as it lives.
+        /// </remarks>
+        bool ReleaseInstance(string objectUri);
+
         /// <summary>Runs a callback inside the domain. Backs <c>DoCallBack</c>.</summary>
         void Invoke(CrossAppDomainDelegate callback);
 

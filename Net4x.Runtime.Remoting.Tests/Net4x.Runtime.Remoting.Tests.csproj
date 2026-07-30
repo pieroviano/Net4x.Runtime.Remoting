@@ -7,7 +7,7 @@
     <IsPackable>false</IsPackable>
     <AssemblyName>Net4x.Runtime.Remoting.Tests</AssemblyName>
     <RootNamespace>Net4x.Runtime.Remoting.Tests</RootNamespace>
-    <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;CS0618</NoWarn>
+    <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;SYSLIB0051;CS0618</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

@@ -53,7 +53,19 @@ namespace Net4x.Runtime.Remoting.Internal
             var authority = slash < 0 ? rest : rest.Substring(0, slash);
             objectUri = slash < 0 ? string.Empty : rest.Substring(slash + 1);
 
-            var colon = authority.LastIndexOf(':');
+            // An IPv6 literal is bracketed and full of colons, so only a colon after the closing
+            // bracket separates the port. Anything else keeps the old rightmost-colon rule.
+            int colon;
+            if (authority.StartsWith("[", StringComparison.Ordinal))
+            {
+                var close = authority.IndexOf(']');
+                colon = close < 0 ? -1 : authority.IndexOf(':', close + 1);
+            }
+            else
+            {
+                colon = authority.LastIndexOf(':');
+            }
+
             if (colon >= 0)
             {
                 host = authority.Substring(0, colon);

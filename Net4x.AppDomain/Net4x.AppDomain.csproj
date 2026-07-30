@@ -14,6 +14,9 @@
         <PackageReference Include="Net4x.NuGetUtility" Version="$(NuGetUtilityVersion)" PrivateAssets="All" />
     </ItemGroup>
     <ItemGroup>
+        <InternalsVisibleTo Include="Net4x.AppDomain.Tests" />
+    </ItemGroup>
+    <ItemGroup>
         <ProjectReference Include="..\Net4x.Runtime.Remoting\Net4x.Runtime.Remoting.csproj" />
     </ItemGroup>
     <!-- The domain host is delivered by the separate Net4x.AppDomain.Host package, which carries the
@@ -27,6 +30,9 @@
     <ItemGroup>
         <Content Include="README.md" Link="README.md" Pack="true" PackagePath="\README.md" />
         <Content Include="$(SolutionDir)License.txt" Link="License.txt" Pack="true" PackagePath="\License.txt" Condition="Exists('$(SolutionDir)License.txt')" />
+        <!-- Net4x.NuGetUtility.props packs the solution-level README at the package root as well. Two
+             files cannot share \README.md (NU5118); this package documents itself, not the solution. -->
+        <None Remove="$(SolutionDir)README.md" />
     </ItemGroup>
     <Import Project="$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets" Condition="Exists('$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets')" />
 </Project>

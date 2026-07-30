@@ -43,4 +43,21 @@
     <Copy SourceFiles="@(DomainHostFiles)" DestinationFolder="$(OutDir)tools\net8.0\%(RecursiveDir)" SkipUnchangedFiles="true" />
   </Target>
 
+  <!-- ExecuteAssembly needs an assembly with an entry point that a child domain can load from a path.
+       Staged next to the tests so it sits on the domain's ApplicationBase probing path, which is what
+       lets the bare-filename form of ExecuteAssembly resolve it. Built the same explicit way as the
+       host above, and for the same two reasons: it is launched rather than referenced, and a
+       ProjectReference here would not survive the next NuGet tooling rewrite. -->
+  <Target Name="StageRunnableFixture" AfterTargets="Build">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Tests.Runnable\Net4x.AppDomain.Tests.Runnable.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(Configuration)" />
+    <ItemGroup>
+      <RunnableFixtureFiles Include="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Tests.Runnable\bin\$(Configuration)\net8.0\Net4x.AppDomain.Tests.Runnable.*" />
+    </ItemGroup>
+    <Error Condition="'@(RunnableFixtureFiles)' == ''"
+           Text="Net4x.AppDomain.Tests.Runnable produced no output for $(Configuration); the ExecuteAssembly tests cannot run." />
+    <Copy SourceFiles="@(RunnableFixtureFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>

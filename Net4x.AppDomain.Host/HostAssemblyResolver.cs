@@ -18,7 +18,7 @@ namespace Net4x.AppDomains.Host
     internal sealed class HostAssemblyResolver
     {
         private readonly List<string> _probePaths = new();
-        private readonly ConcurrentDictionary<string, Assembly?> _cache = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Assembly> _cache = new(StringComparer.Ordinal);
 
         /// <summary>Set once the parent hands us its resolver; null until then.</summary>
         public IParentAssemblyResolver? ParentResolver { get; set; }
@@ -43,26 +43,39 @@ namespace Net4x.AppDomains.Host
         public void Install()
             => AppDomain.CurrentDomain.AssemblyResolve += (_, args) => Resolve(args.Name, args.RequestingAssembly?.FullName);
 
+        /// <remarks>
+        /// Only successful resolves are cached. A failure is not a stable answer here: the parent's
+        /// resolver is installed after this object is constructed, so anything probed in that window
+        /// would otherwise be remembered as unresolvable and the parent never asked for it again.
+        /// </remarks>
         private Assembly? Resolve(string fullName, string? requestingAssembly)
-            => _cache.GetOrAdd(fullName, name =>
+        {
+            if (_cache.TryGetValue(fullName, out var cached)) return cached;
+
+            var resolved = Probe(fullName) ?? AskParent(fullName, requestingAssembly);
+            if (resolved != null) _cache[fullName] = resolved;
+            return resolved;
+        }
+
+        private Assembly? Probe(string fullName)
+        {
+            var simpleName = new AssemblyName(fullName).Name;
+            if (string.IsNullOrEmpty(simpleName)) return null;
+
+            foreach (var directory in _probePaths)
             {
-                var simpleName = new AssemblyName(name).Name;
-                if (string.IsNullOrEmpty(simpleName)) return null;
-
-                foreach (var directory in _probePaths)
+                foreach (var extension in new[] { ".dll", ".exe" })
                 {
-                    foreach (var extension in new[] { ".dll", ".exe" })
-                    {
-                        var candidate = Path.Combine(directory, simpleName + extension);
-                        if (!File.Exists(candidate)) continue;
-                        try { return Assembly.LoadFrom(candidate); }
-                        catch (BadImageFormatException) { /* native or mismatched; keep probing */ }
-                        catch (FileLoadException) { }
-                    }
+                    var candidate = Path.Combine(directory, simpleName + extension);
+                    if (!File.Exists(candidate)) continue;
+                    try { return Assembly.LoadFrom(candidate); }
+                    catch (BadImageFormatException) { /* native or mismatched; keep probing */ }
+                    catch (FileLoadException) { }
                 }
+            }
 
-                return AskParent(name, requestingAssembly);
-            });
+            return null;
+        }
 
         /// <summary>
         /// Last resort: the parent may know where the assembly lives, or hold it in memory.

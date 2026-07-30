@@ -46,7 +46,23 @@ namespace System.Runtime.Remoting.Lifetime
             _timer = new Timer(static _ => Poll(), null, period, period);
         }
 
+        /// <summary>
+        /// Timer callback. Nothing may escape it: an unhandled exception on a timer thread ends the
+        /// process, and a reaper that exists to keep a process healthy must not be able to kill it.
+        /// </summary>
         private static void Poll()
+        {
+            try
+            {
+                PollCore();
+            }
+            catch (Exception)
+            {
+                // A lease that cannot be reaped this time round will be retried on the next tick.
+            }
+        }
+
+        private static void PollCore()
         {
             List<Entry> snapshot;
             lock (Sync) snapshot = new List<Entry>(Entries);
@@ -104,7 +120,14 @@ namespace System.Runtime.Remoting.Lifetime
             if (timeout <= TimeSpan.Zero) return action();
 
             var task = System.Threading.Tasks.Task.Run(action);
-            return task.Wait(timeout) ? task.Result : TimeSpan.Zero;
+            if (task.Wait(timeout)) return task.Result;
+
+            // The sponsor is still blocked and its answer is no longer wanted, but somebody has to
+            // observe the outcome or a later failure resurfaces as an unobserved task exception.
+            _ = task.ContinueWith(
+                static t => _ = t.Exception,
+                System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted);
+            return TimeSpan.Zero;
         }
 
         internal static void ResetForTests()

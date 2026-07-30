@@ -43,7 +43,7 @@ namespace Net4x.Runtime.Remoting.Internal.Emit
     {
         private sealed record ProxyKey(Type Contract, string Interfaces);
 
-        private static readonly ConcurrentDictionary<ProxyKey, ProxyType> Cache = new();
+        private static readonly ConcurrentDictionary<ProxyKey, Lazy<ProxyType>> Cache = new();
 
         private static readonly Lazy<ModuleBuilder> Module = new(() =>
         {
@@ -126,7 +126,21 @@ namespace Net4x.Runtime.Remoting.Internal.Emit
 
             var key = new ProxyKey(contract,
                 string.Join(";", interfaces.Select(i => i.FullName).OrderBy(x => x, StringComparer.Ordinal)));
-            return Cache.GetOrAdd(key, _ => Build(contract, interfaces));
+            // Lazy: GetOrAdd may run its factory more than once under contention, and every extra run
+            // emits a dynamic type that can never be unloaded.
+            try
+            {
+                return Cache.GetOrAdd(key, _ => new Lazy<ProxyType>(() => Build(contract, interfaces))).Value;
+            }
+            catch (RemotingProxyException cached)
+            {
+                // Lazy caches the failure as well as the value, which is what we want — an un-proxyable
+                // contract stays un-proxyable without re-emitting a type per attempt. But every later
+                // caller would otherwise receive the first attempt's exception object, carrying a stack
+                // from a call they did not make. Rethrow so the stack belongs to this caller, keeping
+                // the original as the inner exception.
+                throw new RemotingProxyException(cached.Message, cached);
+            }
         }
 
         // ------------------------------------------------------------------ build

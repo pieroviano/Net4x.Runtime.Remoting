@@ -33,6 +33,18 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
         public ISurrogateSelector? SurrogateSelector { get; set; }
         public SerializationBinder? Binder { get; set; }
 
+        /// <summary>
+        /// How deeply a graph may nest before it is rejected.
+        /// </summary>
+        /// <remarks>
+        /// Both the reader and the writer walk a graph recursively, so nesting depth is stack depth. The
+        /// sender chooses it and it costs about five bytes a level, which makes an unbounded reader a
+        /// remote process kill: a stack overflow cannot be caught, so no handler anywhere runs. Bounding
+        /// it turns that into an ordinary rejected payload. The writer enforces the same limit, so a
+        /// graph that would be unreadable fails on the side that can still do something about it.
+        /// </remarks>
+        public int MaxDepth { get; set; } = RemotingConfiguration.MaxGraphDepth;
+
         public StreamingContext StreamingContext { get; } =
             new StreamingContext(StreamingContextStates.Remoting);
 

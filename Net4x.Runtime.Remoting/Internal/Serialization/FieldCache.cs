@@ -34,8 +34,7 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
         private static readonly ConcurrentDictionary<Type, MethodInfo[]> OnDeserialized = new();
 
         /// <summary>
-        /// All instance fields from the type and its bases, excluding <c>[NonSerialized]</c> and
-        /// compiler-owned fields that are not state.
+        /// All instance fields from the type and its bases, excluding <c>[NonSerialized]</c> ones.
         /// </summary>
         /// <remarks>
         /// A field name can legitimately appear more than once in a hierarchy (a private field shadowed
@@ -50,8 +49,10 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
                 foreach (var f in cur.GetFields(BindingFlags.Instance | BindingFlags.Public |
                                                 BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 {
+                    // IsNotSerialized is precisely the [NonSerialized] flag, so one check covers both
+                    // ways of asking. Compiler-generated backing fields are deliberately kept: they
+                    // are where an auto-property's state actually lives.
                     if (f.IsNotSerialized) continue;
-                    if (f.IsDefined(typeof(NonSerializedAttribute), inherit: false)) continue;
                     collected.Add(f);
                 }
             }

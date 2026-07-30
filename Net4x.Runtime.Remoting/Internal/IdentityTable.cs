@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Remoting;
+using System.Threading;
 
 namespace Net4x.Runtime.Remoting.Internal
 {
@@ -13,7 +14,7 @@ namespace Net4x.Runtime.Remoting.Internal
         public Type ObjectType { get; }
         public WellKnownObjectMode Mode { get; }
 
-        private MarshalByRefObject? _singleton;
+        private volatile MarshalByRefObject? _singleton;
         private readonly object _singletonLock = new();
 
         /// <summary>Set when the object was published directly rather than registered as a type.</summary>
@@ -169,15 +170,60 @@ namespace Net4x.Runtime.Remoting.Internal
 
                 var created = factory();
                 if (Proxies.TryAdd(url, new WeakReference(created)))
+                {
+                    EnsureSweeper();
                     return created;
+                }
                 // Lost a race; loop and take the winner's instance.
             }
+        }
+
+        private static readonly TimeSpan SweepPeriod = TimeSpan.FromMinutes(1);
+        private static Timer? _sweeper;
+        private static readonly object SweeperLock = new();
+
+        /// <summary>
+        /// Starts the sweeper on first use.
+        /// </summary>
+        /// <remarks>
+        /// On a timer rather than counted against additions: a process that creates a burst of proxies
+        /// and then settles down would otherwise hold whatever was dead at the last burst for as long
+        /// as it ran, which is precisely the shape of a client that connects, works, and idles.
+        /// </remarks>
+        private static void EnsureSweeper()
+        {
+            if (_sweeper != null) return;
+            lock (SweeperLock)
+                _sweeper ??= new Timer(static _ => SweepCollectedProxies(), null, SweepPeriod, SweepPeriod);
+        }
+
+        /// <summary>
+        /// Drops entries whose proxy has been collected.
+        /// </summary>
+        /// <remarks>
+        /// A dead entry is otherwise only noticed when the same url is asked for again, so a process
+        /// that talks to many short-lived urls accumulates them forever. Removal compares the entry it
+        /// read rather than removing by key: a url that has just been re-proxied holds a live entry, and
+        /// dropping that one would hand the caller a second proxy for a reference it already holds —
+        /// remote reference identity is observable.
+        /// </remarks>
+        internal static void SweepCollectedProxies()
+        {
+            var entries = (ICollection<KeyValuePair<string, WeakReference>>)Proxies;
+            foreach (var entry in Proxies)
+                if (entry.Value.Target == null)
+                    entries.Remove(entry);
         }
 
         internal static void ResetForTests()
         {
             Server.Clear();
             Proxies.Clear();
+            lock (SweeperLock)
+            {
+                _sweeper?.Dispose();
+                _sweeper = null;
+            }
         }
     }
 }

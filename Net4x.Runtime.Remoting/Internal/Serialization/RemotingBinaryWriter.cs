@@ -22,6 +22,7 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
         private readonly Dictionary<object, int> _objectIds = new(ReferenceComparer.Instance);
         private readonly Dictionary<Type, int> _typeIds = new();
         private int _nextObjectId;
+        private int _depth;
 
         public RemotingBinaryWriter(Stream stream, SerializationContext ctx)
         {
@@ -40,6 +41,25 @@ namespace Net4x.Runtime.Remoting.Internal.Serialization
         // ---------------------------------------------------------------- values
 
         public void WriteValue(object? value)
+        {
+            // The same bound the reader enforces, applied here so a graph that could never be read
+            // fails on the side that can still do something about it.
+            if (++_depth > _ctx.MaxDepth)
+                throw new SerializationException(
+                    $"This object graph nests more than {_ctx.MaxDepth} levels deep, which the receiver " +
+                    "will refuse. Flatten it, or raise RemotingConfiguration.MaxGraphDepth on both ends " +
+                    "of the call.");
+            try
+            {
+                WriteValueCore(value);
+            }
+            finally
+            {
+                _depth--;
+            }
+        }
+
+        private void WriteValueCore(object? value)
         {
             if (value == null) { _w.Write(Tag.Null); return; }
 

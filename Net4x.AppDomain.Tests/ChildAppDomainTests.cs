@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.Remoting;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -156,7 +157,10 @@ namespace Net4x.AppDomains.Tests
             var domain = Create("doomed");
             var worker = domain.CreateInstanceAndUnwrap<Worker>();
 
-            Assert.ThrowsAny<Exception>(() => worker.Suicide());
+            // A call on a worker proxy is an ordinary remoting call, so a connection that dies under it
+            // surfaces as RemotingConnectionException — not as the raw socket error, and not wrapped in
+            // an AggregateException that no documented catch block would match.
+            Assert.Throws<RemotingConnectionException>(() => worker.Suicide());
 
             // Wait for the process death to be observed, then confirm the domain reports it properly.
             SpinWait.SpinUntil(() => !domain.IsAlive, TimeSpan.FromSeconds(10));
@@ -166,6 +170,53 @@ namespace Net4x.AppDomains.Tests
             // The parent is still perfectly usable.
             using var healthy = Create("healthy");
             Assert.Equal(9, healthy.CreateInstanceAndUnwrap<Worker>().Add(4, 5));
+        }
+
+        /// <summary>
+        /// A domain call — as opposed to a call on a worker the domain handed back — is translated:
+        /// the classic API's callers already handle <see cref="AppDomainUnloadedException"/>, and a
+        /// child that dies mid-call must not reach them as a socket error.
+        /// </summary>
+        [Fact]
+        public void A_domain_call_that_dies_mid_flight_reports_the_domain_as_unloaded()
+        {
+            var domain = Create("doomed-mid-call");
+
+            var ex = Assert.Throws<AppDomainUnloadedException>(
+                () => domain.DoCallBack(CallbackWitness.Suicide));
+
+            Assert.Contains("doomed-mid-call", ex.Message);
+            Assert.False(domain.IsAlive);
+        }
+
+        /// <summary>
+        /// A domain holds every worker it hands back, which is right by default and a leak without a
+        /// way out. After release the domain no longer publishes it.
+        /// </summary>
+        [Fact]
+        public void Release_lets_the_domain_let_go_of_a_worker()
+        {
+            using var domain = Create("releasing");
+            var worker = domain.CreateInstanceAndUnwrap<Worker>();
+            Assert.Equal(3, worker.Add(1, 2));
+
+            Assert.True(domain.Release(worker));
+            Assert.False(domain.Release(worker), "releasing twice should report that it was already gone");
+
+            // The reference is dead now: the domain has unpublished the object behind it.
+            var ex = Assert.Throws<RemotingException>(() => worker.Add(1, 2));
+            Assert.Contains("No object is published", ex.Message);
+
+            // The domain itself is unaffected and still hands out new workers.
+            Assert.Equal(9, domain.CreateInstanceAndUnwrap<Worker>().Add(4, 5));
+        }
+
+        [Fact]
+        public void Release_rejects_something_the_domain_never_created()
+        {
+            using var domain = Create("releasing-stranger");
+
+            Assert.Throws<ArgumentException>(() => domain.Release(new Worker()));
         }
 
         // ---------------------------------------------------------------- lifetime

@@ -1,11 +1,11 @@
 # Implementation status
 
-Last verified 2026-07-29, from a clean build (all `bin`/`obj` deleted first). 0 errors.
+Last verified 2026-07-30, from a clean build (all `bin`/`obj` deleted first). 0 errors, 0 warnings.
 
 | Suite | Result |
 |---|---|
-| `Net4x.Runtime.Remoting.Tests` | **53 passed / 0 failed** |
-| `Net4x.AppDomain.Tests` | **24 passed / 0 failed** (each spawns real child processes) |
+| `Net4x.Runtime.Remoting.Tests` | **115 passed / 0 failed** |
+| `Net4x.AppDomain.Tests` | **49 passed / 0 failed** (each spawns real child processes) |
 | Cross-process remoting sample | **17 checks passed / 0 failed** |
 | AppDomain replacement sample | **24 checks passed / 0 failed** |
 
@@ -64,10 +64,11 @@ it fails if the call were ever served locally.
 still work because the connection is symmetric and multiplexed: the reverse call travels back down the
 connection the client opened. See "Callback routing" below.
 
-Run it yourself:
+Run them yourself:
 
 ```powershell
 pwsh -File samples/run-cross-process-sample.ps1
+pwsh -File samples/run-appdomain-sample.ps1
 ```
 
 ---
@@ -90,10 +91,10 @@ pwsh -File samples/run-cross-process-sample.ps1
 | Arrays: SZ, jagged, multi-dimensional, non-zero lower bound | done |
 | `TypeFilterLevel.Low` default + gadget deny list | done |
 | TCP channel: framed, duplex, multiplexed, pooled | done |
-| `.config` `<system.runtime.remoting>` parsing | done, not yet covered by tests |
-| Leases, sponsors, `ClientSponsor`, lease reaper | done, not yet covered by tests |
-| `CallContext` logical/thread data | done, flow across the wire not yet covered by tests |
-| One-way calls (`[OneWay]`) | done, not yet covered by tests |
+| `.config` `<system.runtime.remoting>` parsing | done |
+| Leases, sponsors, `ClientSponsor`, lease reaper | done |
+| `CallContext` logical/thread data | done, flow across the wire verified |
+| One-way calls (`[OneWay]`) | done |
 
 ## Not done yet
 
@@ -166,8 +167,7 @@ The sample caught a real instance of (1): `ShoppingCart.Owner` was a non-virtual
 
 ## Net4x.AppDomain — process-backed application domains
 
-Implemented and verified against the plan in `Net4x.AppDomain/IMPLEMENTATION-PLAN.md`. All 24 tests
-start real child processes; none of them can pass in-process.
+All 49 tests start real child processes; none of them can pass in-process.
 
 | Capability | State |
 |---|---|
@@ -182,9 +182,36 @@ start real child processes; none of them can pass in-process.
 | `SetData` / `GetData`, plus `InitialData` seeded before startup | done |
 | Assembly probing from `ApplicationBase` / `PrivateBinPath`, parent fallback resolver | done |
 | `LoadAssembly`, `GetLoadedAssemblies` | done |
+| `ExecuteAssembly` — entry point runs in the child, arguments and exit code round-trip | done |
 | Orphan prevention: child watches the parent and exits with it | done |
-| Forwarded events: `UnhandledException`, `AssemblyLoad`, `OutputReceived` | done, not yet test-covered |
+| Forwarded events: `UnhandledException`, `AssemblyLoad`, `OutputReceived` | done |
 | 8 concurrent domains; 100 concurrent calls multiplexed into one domain | done |
+
+### Testing the forwarded events and `ExecuteAssembly`
+
+The three events reach the parent by two different routes, and the tests separate them:
+`OutputReceived` rides the child's redirected stdio, while `UnhandledException` and `AssemblyLoad` are
+remoting calls *back* into a parent that registers no receiver channel — so those two also stand as
+coverage for callback routing over the connection the parent opened.
+
+`AssemblyLoad` is made deterministic by subscribing before the first activation: the child has not
+loaded the test assembly until something in it is constructed. The `UnhandledException` test throws on
+a background thread after a short delay, so the originating call's reply reaches the parent before the
+process dies — an unhandled exception terminates a .NET Core process, and the event has to arrive from
+inside the dying one.
+
+`ExecuteAssembly` needs a real assembly with a real entry point, which the test assembly cannot supply:
+`Reflection.Emit` cannot persist an assembly on net8.0, and the test assembly's own entry point belongs
+to the VSTest runner. `Net4x.AppDomain.Tests.Runnable` is therefore a separate one-file exe, staged
+into the test output directory by `Net4x.AppDomain.Tests.csproj` the same explicit `<MSBuild>` way as
+the domain host, and for the same reason — a `ProjectReference` would not survive the next NuGet
+tooling rewrite. It prints its own process id, so the test can prove the entry point ran in the child
+rather than in the caller, and returns the exit code named by its first argument, so arguments and
+return value are both observable from the parent.
+
+Each of these tests was checked against a mutation: disabling the two `Install*Forwarding` calls in the
+host fails the three event tests, and short-circuiting `DomainProcess.Record` fails both
+output-dependent ones.
 
 ### Changes this required in the remoting layer
 
@@ -209,7 +236,6 @@ start real child processes; none of them can pass in-process.
 * Named-pipe transport (would remove the loopback port and give an ACL-backed boundary) — the strongest
   candidate for the next iteration.
 * `net472` host, domain pooling, per-domain resource governance.
-* Forwarded events and `ExecuteAssembly` are implemented but not test-covered.
 
 ---
 
@@ -217,7 +243,12 @@ start real child processes; none of them can pass in-process.
 
 ```powershell
 dotnet build Net4x.Runtime.Remoting.slnx -c Release                            # everything, both TFMs
-dotnet test  Net4x.Runtime.Remoting.Tests/Net4x.Runtime.Remoting.Tests.csproj  # 53 tests
-dotnet test  Net4x.AppDomain.Tests/Net4x.AppDomain.Tests.csproj                # 24 tests, real processes
+dotnet test  Net4x.Runtime.Remoting.Tests/Net4x.Runtime.Remoting.Tests.csproj  # 115 tests
+dotnet test  Net4x.AppDomain.Tests/Net4x.AppDomain.Tests.csproj                # 49 tests, real processes
 pwsh -File   samples/run-cross-process-sample.ps1                              # 17 cross-process checks
+pwsh -File   samples/run-appdomain-sample.ps1                                  # 24 domain checks
 ```
+
+All five, every time. The unit tests alone cannot catch a broken cross-process path, and the
+cross-process sample is the only thing that puts the contract in a third assembly — which is what
+catches an over-strict change to type or method resolution.

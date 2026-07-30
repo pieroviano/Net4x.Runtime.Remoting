@@ -43,7 +43,7 @@ namespace Net4x.AppDomains.Internal
             {
                 if (File.Exists(explicitHost!))
                     return explicitHost!.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-                        ? new HostCommand(FindMuxer(attempted), $"exec \"{explicitHost}\"")
+                        ? new HostCommand(FindMuxer(attempted), $"exec {DomainProcess.Quote(explicitHost!)}")
                         : new HostCommand(explicitHost!, string.Empty);
 
                 throw new FileNotFoundException(
@@ -57,7 +57,7 @@ namespace Net4x.AppDomains.Internal
 
             foreach (var candidate in HostDllCandidates(attempted))
                 if (File.Exists(candidate))
-                    return new HostCommand(FindMuxer(attempted), $"exec \"{candidate}\"");
+                    return new HostCommand(FindMuxer(attempted), $"exec {DomainProcess.Quote(candidate)}");
 
             throw new FileNotFoundException(
                 $"Cannot find the child domain host ({HostName}). Searched:{Environment.NewLine}  " +

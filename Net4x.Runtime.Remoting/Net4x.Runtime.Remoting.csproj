@@ -13,7 +13,10 @@
         <PackageId>Net4x.Runtime.Remoting</PackageId>
         <Description>A practical System.Runtime.Remoting compatibility layer for .NET Standard 2.0 and .NET 8+.</Description>
         <PackageTags>remoting;marshalbyrefobject;rpc;netstandard;compatibility</PackageTags>
-        <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;CS0618</NoWarn>
+        <!-- SYSLIB0050/SYSLIB0051 obsolete formatter-based serialization. This library *is* a
+             formatter-based serialization layer: ObjectFactory calls the (SerializationInfo,
+             StreamingContext) constructor, so the exceptions here must keep theirs. -->
+        <NoWarn>$(NoWarn);SYSLIB0010;SYSLIB0050;SYSLIB0051;CS0618</NoWarn>
     </PropertyGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Net4x.Runtime.Remoting.Tests" />

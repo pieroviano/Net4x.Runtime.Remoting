@@ -46,24 +46,12 @@
         build would pack an empty package (NU5017).
     -->
     <Target Name="PackDomainHostRuntimeFiles">
-        <ItemGroup>
-            <_DomainHostRuntimeFile Include="$(OutputPath)**\*" Exclude="$(OutputPath)**\*.pdb;$(OutputPath)Net4x.AppDomain.Host.dll" />
-            <TfmSpecificPackageFile Include="@(_DomainHostRuntimeFile)" PackagePath="tools/$(TargetFramework)/%(RecursiveDir)%(Filename)%(Extension)" />
-        </ItemGroup>
-    </Target>
-    <!--
-        Pack the host's ENTIRE output directory: the dll alone cannot start. It needs its
-        runtimeconfig.json, its deps.json, and its dependency assemblies, none of which are part of the
-        build-output item set.
-
-        The glob has to happen inside a target. A static <None Include="$(OutputPath)**\*" /> is
-        evaluated before the build has produced anything, so a clean build would pack an empty package
-        and fail with NU5017. GenerateNuspec runs after the build, so the directory is populated by then.
-    -->
-    <Target Name="PackDomainHostOutput" BeforeTargets="GenerateNuspec">
         <Error Condition="!Exists('$(OutputPath)Net4x.AppDomain.Host.dll')" Text="No host output at '$(OutputPath)'; the packaged host could not be started." />
         <ItemGroup>
-            <None Include="$(OutputPath)**\*" Exclude="$(OutputPath)**\*.pdb" Pack="true" PackagePath="tools\$(TargetFramework)\" Visible="false" />
+            <!-- The dll and its runtimeconfig.json are already part of the build output NuGet places in
+                 BuildOutputTargetFolder; adding them here too is NU5118. -->
+            <_DomainHostRuntimeFile Include="$(OutputPath)**\*" Exclude="$(OutputPath)**\*.pdb;$(OutputPath)Net4x.AppDomain.Host.dll;$(OutputPath)Net4x.AppDomain.Host.runtimeconfig.json" />
+            <TfmSpecificPackageFile Include="@(_DomainHostRuntimeFile)" PackagePath="tools/$(TargetFramework)/%(RecursiveDir)%(Filename)%(Extension)" />
         </ItemGroup>
     </Target>
     <ItemGroup>
@@ -75,6 +63,9 @@
     <ItemGroup>
         <Content Include="README.md" Link="README.md" Pack="true" PackagePath="\README.md" />
         <Content Include="$(SolutionDir)License.txt" Link="License.txt" Pack="true" PackagePath="\License.txt" Condition="Exists('$(SolutionDir)License.txt')" />
+        <!-- Net4x.NuGetUtility.props packs the solution-level README at the package root as well. Two
+             files cannot share \README.md (NU5118); this package documents itself, not the solution. -->
+        <None Remove="$(SolutionDir)README.md" />
     </ItemGroup>
     <Import Project="$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets" Condition="Exists('$(NuGetPackageRoot)net4x.nugetutility/$(NuGetUtilityVersion)/build/NuGet.Utility.targets')" />
 </Project>

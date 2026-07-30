@@ -17,7 +17,7 @@ namespace Net4x.Runtime.Remoting.Internal
     internal static class TypeNameHelper
     {
         private static readonly ConcurrentDictionary<Type, string> NameCache = new();
-        private static readonly ConcurrentDictionary<string, Type?> TypeCache = new(StringComparer.Ordinal);
+        private static readonly ConcurrentDictionary<string, Type> TypeCache = new(StringComparer.Ordinal);
 
         /// <summary>"Namespace.Type, AssemblyName" — no version/culture/token.</summary>
         public static string GetAssemblyQualifiedName(Type type)
@@ -89,36 +89,56 @@ namespace Net4x.Runtime.Remoting.Internal
         /// between assemblies.
         /// </summary>
         public static Type? ResolveType(string name, bool throwOnError)
+            => ResolveType(name, throwOnError, allowAssemblyLoad: true);
+
+        /// <param name="allowAssemblyLoad">
+        /// False for names that arrive on an incoming message, so a caller cannot pick which assembly
+        /// the server loads. Resolution then only considers assemblies already present.
+        /// </param>
+        public static Type? ResolveType(string name, bool throwOnError, bool allowAssemblyLoad)
         {
             if (string.IsNullOrEmpty(name))
                 return throwOnError ? throw new ArgumentException("Empty type name.", nameof(name)) : null;
 
-            var resolved = TypeCache.GetOrAdd(name, static n =>
-            {
-                var t = Type.GetType(n, throwOnError: false, ignoreCase: false);
-                if (t != null) return t;
+            // Only hits are cached. A miss is not a stable answer: the assembly search below walks a
+            // snapshot of what is loaded, and assemblies load on demand — so caching a failure would
+            // pin the first attempt's answer forever and the type would stay unresolvable even after
+            // its assembly arrived.
+            if (TypeCache.TryGetValue(name, out var cached)) return cached;
 
-                // Strip the assembly qualifier and search loaded assemblies by full name.
-                var comma = FindTopLevelComma(n);
-                var typeOnly = comma < 0 ? n : n.Substring(0, comma).Trim();
-
-                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    try
-                    {
-                        t = asm.GetType(typeOnly, throwOnError: false, ignoreCase: false);
-                        if (t != null) return t;
-                    }
-                    catch (ReflectionTypeLoadException) { /* skip unloadable assemblies */ }
-                }
-                return null;
-            });
+            var resolved = Search(name, allowAssemblyLoad);
+            if (resolved != null) TypeCache[name] = resolved;
 
             if (resolved == null && throwOnError)
                 throw new System.Runtime.Remoting.RemotingException(
                     $"Unable to resolve type '{name}'. The assembly declaring it is not loaded on this side of the call.");
 
             return resolved;
+        }
+
+        private static Type? Search(string name, bool allowAssemblyLoad)
+        {
+            Type? t = null;
+            if (allowAssemblyLoad)
+            {
+                t = Type.GetType(name, throwOnError: false, ignoreCase: false);
+                if (t != null) return t;
+            }
+
+            // Strip the assembly qualifier and search loaded assemblies by full name.
+            var comma = FindTopLevelComma(name);
+            var typeOnly = comma < 0 ? name : name.Substring(0, comma).Trim();
+
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    t = asm.GetType(typeOnly, throwOnError: false, ignoreCase: false);
+                    if (t != null) return t;
+                }
+                catch (ReflectionTypeLoadException) { /* skip unloadable assemblies */ }
+            }
+            return null;
         }
 
         /// <summary>Index of the comma separating the type name from the assembly name, ignoring generics.</summary>

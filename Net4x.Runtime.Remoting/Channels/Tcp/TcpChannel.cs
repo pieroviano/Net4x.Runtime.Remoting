@@ -29,7 +29,18 @@ namespace System.Runtime.Remoting.Channels.Tcp
     {
         private static readonly ConcurrentDictionary<string, FramedConnection> Pool =
             new(StringComparer.OrdinalIgnoreCase);
-        private static readonly object Sync = new();
+
+        /// <summary>
+        /// One lock per endpoint, so that dialing one host does not hold up calls to any other.
+        /// </summary>
+        /// <remarks>
+        /// The connect below blocks, and an unresponsive address takes the full OS timeout — around
+        /// twenty seconds on Windows. Under a single process-wide lock that stalled the first call to
+        /// every other endpoint too. These are never removed, but there is one per host:port ever
+        /// contacted, which is bounded by the deployment rather than by traffic.
+        /// </remarks>
+        private static readonly ConcurrentDictionary<string, object> DialLocks =
+            new(StringComparer.OrdinalIgnoreCase);
 
         public static FramedConnection Get(string host, int port)
         {
@@ -37,7 +48,7 @@ namespace System.Runtime.Remoting.Channels.Tcp
 
             if (Pool.TryGetValue(key, out var existing) && existing.IsOpen) return existing;
 
-            lock (Sync)
+            lock (DialLocks.GetOrAdd(key, static _ => new object()))
             {
                 if (Pool.TryGetValue(key, out existing) && existing.IsOpen) return existing;
 
@@ -66,6 +77,11 @@ namespace System.Runtime.Remoting.Channels.Tcp
             }
         }
 
+        /// <summary>
+        /// Closes every pooled outbound connection. Called when the last channel is unregistered:
+        /// the pool is static and keyed by endpoint, so nothing else ties a connection to the channel
+        /// that happened to create it.
+        /// </summary>
         public static void CloseAll()
         {
             foreach (var kv in Pool) kv.Value.Dispose();

@@ -85,7 +85,7 @@ namespace System.Runtime.Remoting
             // connection it arrived on; the cache key must then include that connection, because the
             // same bare uri from two different peers is two different objects.
             var cacheKey = boundConnection != null
-                ? "conn:" + boundConnection.GetHashCode().ToString("x8") + "/" + url
+                ? "conn:" + boundConnection.Id.ToString("x8") + "/" + url
                 : url;
 
             // Same instance for the same reference: remote reference identity is observable.

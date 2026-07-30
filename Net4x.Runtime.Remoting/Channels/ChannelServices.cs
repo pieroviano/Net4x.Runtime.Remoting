@@ -44,12 +44,21 @@ namespace System.Runtime.Remoting.Channels
         {
             if (chnl == null) throw new ArgumentNullException(nameof(chnl));
 
-            bool removed;
-            lock (Sync) removed = Channels.Remove(chnl);
+            bool removed, wasLast;
+            lock (Sync)
+            {
+                removed = Channels.Remove(chnl);
+                wasLast = Channels.Count == 0;
+            }
             if (!removed) throw new RemotingException("The channel is not registered.");
 
             if (chnl is IChannelReceiver receiver) receiver.StopListening(null);
             (chnl as IDisposable)?.Dispose();
+
+            // Outbound connections are pooled per endpoint and shared between channels, so they cannot
+            // be attributed to the one being removed. Once nothing is registered, though, nothing can
+            // still be using them — and leaving them open means unregistering never disconnects.
+            if (wasLast) Tcp.TcpConnectionPool.CloseAll();
         }
 
         public static IChannel? GetChannel(string name)
@@ -112,6 +121,10 @@ namespace System.Runtime.Remoting.Channels
                 if (c is IChannelReceiver r) { try { r.StopListening(null); } catch { } }
                 (c as IDisposable)?.Dispose();
             }
+
+            // Outbound connections are pooled statically, so they outlive the channel that created
+            // them. Without this they survive teardown and the next test inherits live sockets.
+            Tcp.TcpConnectionPool.CloseAll();
         }
     }
 }

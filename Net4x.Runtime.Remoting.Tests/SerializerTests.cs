@@ -197,6 +197,6 @@ namespace Net4x.Runtime.Remoting.Tests
             Assert.Equal(3, back.Id);
         }
 
-        private class NotSerializable { public int X; }
+        private class NotSerializable { public int X { get; set; } }
     }
 }

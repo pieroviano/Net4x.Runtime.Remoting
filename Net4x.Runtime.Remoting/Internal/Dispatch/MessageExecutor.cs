@@ -26,7 +26,8 @@ namespace Net4x.Runtime.Remoting.Internal.Dispatch
             var parameters = method.GetParameters();
             var args = PrepareArguments(call, parameters);
 
-            var previousContext = CallContext.LogicalGetData(CallContextMarker);
+            // Each incoming frame is dispatched on a fresh pool thread, so there is no caller context
+            // here to preserve: the received one is installed for the call and cleared afterwards.
             CallContext.Restore(call.LogicalCallContext);
 
             try
@@ -47,11 +48,8 @@ namespace Net4x.Runtime.Remoting.Internal.Dispatch
             finally
             {
                 CallContext.Restore(null);
-                _ = previousContext;
             }
         }
-
-        private const string CallContextMarker = "__net4x_remoting_ctx";
 
         /// <summary>
         /// Rebinds the call's method onto the concrete target type. The message names the contract type,

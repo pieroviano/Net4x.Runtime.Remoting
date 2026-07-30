@@ -20,6 +20,24 @@ namespace System.Runtime.Remoting
     }
 
     /// <summary>
+    /// The exception thrown when the connection carrying a call fails.
+    /// </summary>
+    /// <remarks>
+    /// Distinct from its base so a caller can tell a dead peer from a call that reached one and was
+    /// refused — the two want different handling, and only one of them is worth waiting to confirm.
+    /// A dispatch failure ("no object is published at …") arrives as a plain
+    /// <see cref="RemotingException"/> and means the far side is alive.
+    /// </remarks>
+    [Serializable]
+    public class RemotingConnectionException : RemotingException
+    {
+        public RemotingConnectionException() : base("The remoting connection failed.") { }
+        public RemotingConnectionException(string? message) : base(message) { }
+        public RemotingConnectionException(string? message, Exception? innerException) : base(message, innerException) { }
+        protected RemotingConnectionException(SerializationInfo info, StreamingContext context) : base(info, context) { }
+    }
+
+    /// <summary>
     /// The exception thrown when a remote call does not complete within the configured timeout.
     /// </summary>
     [Serializable]

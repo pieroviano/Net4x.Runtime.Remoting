@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.Remoting.Messaging;
 using System.Runtime.Serialization;
 
 namespace Net4x.Runtime.Remoting.Tests
@@ -87,6 +88,8 @@ namespace Net4x.Runtime.Remoting.Tests
         protected CustomFailure(SerializationInfo info, StreamingContext context) : base(info, context)
             => Code = info.GetInt32("code");
 
+        // CS0672: the base member is obsolete (SYSLIB0051), so an override has to say so as well.
+        [Obsolete(DiagnosticId = "SYSLIB0051")]
         public override void GetObjectData(SerializationInfo info, StreamingContext context)
         {
             base.GetObjectData(info, context);
@@ -115,6 +118,30 @@ namespace Net4x.Runtime.Remoting.Tests
         void Subscribe(ICallback callback);
         int CallbackCount { get; }
         string Name { get; set; }
+
+        /// <summary>Returns without waiting for the server, so nothing it does comes back.</summary>
+        [OneWay]
+        void FireAndForget(string message);
+
+        /// <summary>Throws on the server. A one-way caller must never see it.</summary>
+        [OneWay]
+        void FireAndFail();
+
+        int FireAndForgetCount { get; }
+        string LastFireAndForget { get; }
+
+        /// <summary>Reads a logical call-context slot on the server side.</summary>
+        string ReadFlowedContext(string key);
+    }
+
+    /// <summary>
+    /// A call-context value that travels. Only entries implementing
+    /// <see cref="ILogicalThreadAffinative"/> cross the wire, matching .NET Framework.
+    /// </summary>
+    [Serializable]
+    public class FlowedValue : ILogicalThreadAffinative
+    {
+        public string Value;
     }
 
     public interface ICallback
@@ -177,6 +204,23 @@ namespace Net4x.Runtime.Remoting.Tests
         public int CallbackCount => _callbacks.Count;
 
         public string Name { get => _name; set => _name = value; }
+
+        private int _fireAndForgetCount;
+        private string _lastFireAndForget;
+
+        public void FireAndForget(string message)
+        {
+            _lastFireAndForget = message;
+            System.Threading.Interlocked.Increment(ref _fireAndForgetCount);
+        }
+
+        public void FireAndFail() => throw new InvalidOperationException("one-way failure on the server");
+
+        public int FireAndForgetCount => System.Threading.Volatile.Read(ref _fireAndForgetCount);
+        public string LastFireAndForget => _lastFireAndForget;
+
+        public string ReadFlowedContext(string key)
+            => (CallContext.LogicalGetData(key) as FlowedValue)?.Value;
     }
 
     /// <summary>A class contract whose members are all virtual — proxyable.</summary>

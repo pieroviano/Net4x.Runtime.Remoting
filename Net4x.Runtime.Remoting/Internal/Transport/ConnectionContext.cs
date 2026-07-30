@@ -77,6 +77,6 @@ namespace Net4x.Runtime.Remoting.Internal.Transport
         }
 
         /// <summary>Stable per-connection identity, used to key the proxy cache.</summary>
-        public string ConnectionKey => "conn:" + _connection.GetHashCode().ToString("x8");
+        public string ConnectionKey => "conn:" + _connection.Id.ToString("x8");
     }
 }

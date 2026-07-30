@@ -19,10 +19,16 @@ namespace Net4x.AppDomains.Host
         private readonly ManualResetEventSlim _shutdown;
 
         /// <summary>
-        /// Instances the domain has created. They would otherwise be reachable only through remoting's
-        /// weak proxy table, and a garbage collection could take a live worker away mid-session.
+        /// Instances the domain has created, keyed by the uri they were published under.
         /// </summary>
-        private readonly List<object> _instances = new();
+        /// <remarks>
+        /// Keyed rather than a bare list so there is something to remove. Held at all because a worker
+        /// must outlive the call that created it, and nothing else in this process necessarily refers
+        /// to it; released by <see cref="ReleaseInstance"/>, which is the only way a long-lived domain
+        /// creating a worker per unit of work can avoid accumulating all of them.
+        /// </remarks>
+        private readonly ConcurrentDictionary<string, MarshalByRefObject> _instances =
+            new(StringComparer.Ordinal);
 
         public DomainController(string friendlyName, HostAssemblyResolver resolver, ManualResetEventSlim shutdown)
         {
@@ -78,11 +84,29 @@ namespace Net4x.AppDomains.Host
             }
 
             // A MarshalByRefObject goes back as a proxy and must be kept alive here; a [Serializable]
-            // type goes back as a copy, exactly as classic CreateInstanceAndUnwrap behaved.
-            if (instance is MarshalByRefObject)
-                lock (_instances) _instances.Add(instance);
+            // type goes back as a copy, exactly as classic CreateInstanceAndUnwrap behaved. Marshalling
+            // it now rather than letting the reply do it is what gives us the uri to file it under —
+            // the reply reuses the same one.
+            if (instance is MarshalByRefObject marshalByRef)
+            {
+                var uri = RemotingServices.Marshal(marshalByRef).URI;
+                if (uri != null) _instances[uri] = marshalByRef;
+            }
 
             return instance;
+        }
+
+        /// <summary>
+        /// Drops the domain's reference to an instance it created and unpublishes it.
+        /// </summary>
+        /// <returns>False if no instance is published under that uri.</returns>
+        public bool ReleaseInstance(string objectUri)
+        {
+            if (objectUri == null) throw new ArgumentNullException(nameof(objectUri));
+            if (!_instances.TryRemove(objectUri, out var instance)) return false;
+
+            RemotingServices.Disconnect(instance);
+            return true;
         }
 
         // ---------------------------------------------------------------- callbacks and data

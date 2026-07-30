@@ -29,10 +29,13 @@ dotnet build Net4x.Runtime.Remoting.slnx -c Debug
 dotnet test  Net4x.Runtime.Remoting.Tests\Net4x.Runtime.Remoting.Tests.csproj
 dotnet test  Net4x.AppDomain.Tests\Net4x.AppDomain.Tests.csproj
 pwsh -File   samples\run-cross-process-sample.ps1        # exit code 0 = all checks passed
+pwsh -File   samples\run-appdomain-sample.ps1            # exit code 0 = all checks passed
 ```
 
-Run all four before claiming a change works. The unit tests alone will not catch a broken cross-process
-path: the sample and the domain tests are the ones that start real processes.
+Run all five before claiming a change works. The unit tests alone will not catch a broken
+cross-process path: the samples and the domain tests are the ones that start real processes, and the
+cross-process sample is the only thing that puts the contract in a third assembly — which is what
+catches an over-strict change to type or method resolution.
 
 ## Non-obvious constraints
 
@@ -132,6 +135,13 @@ host with an explicit `<MSBuild>` task rather than a reference.
 * `README.md` — how to replace the .NET Framework-only features, with every required source change.
 * `docs/STATUS.md` — current state, verified results, bugs found and fixed. Update after material work.
 * `docs/spikes/M0-results.md` — measured platform behaviour. The source of truth for the constraints
-  above; re-measure rather than assume.
-* `IMPLEMENTATION-PLAN.md` files — the plan each library was built from, including decisions and their
-  rationale.
+  above; re-measure rather than assume, and record the measurement rather than the conclusion.
+* `docs/deviations.md` — every place this behaves differently from .NET Framework remoting, and
+  whether that was forced by the platform or chosen. Referenced from the source at each point it
+  matters, so a new deviation needs an entry here as well as a comment.
+* `docs/CODE-REVIEW.md` — findings from the last full review, with what was fixed and what was
+  deliberately left.
+
+The original `IMPLEMENTATION-PLAN.md` files each library was built from are not in the repository.
+Their decisions live in `docs/STATUS.md` ("Design decisions made during implementation") and in
+`docs/deviations.md`; do not cite the plans.

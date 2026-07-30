@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
+using System.Threading;
 
 namespace Net4x.AppDomains.Tests
 {
@@ -41,6 +42,35 @@ namespace Net4x.AppDomains.Tests
         /// <summary>Kills the process outright. The parent must survive this.</summary>
         public virtual void Suicide() => Environment.FailFast("deliberate domain crash for testing");
 
+        /// <summary>Writes to the child's stdout, which the parent should receive as forwarded output.</summary>
+        public virtual void Say(string text) => Console.WriteLine(text);
+
+        /// <summary>Writes to the child's stderr, which must arrive flagged as error output.</summary>
+        public virtual void Complain(string text) => Console.Error.WriteLine(text);
+
+        /// <summary>
+        /// Throws on a thread nobody is watching, which is what raises
+        /// <c>AppDomain.UnhandledException</c> in the child.
+        /// </summary>
+        /// <remarks>
+        /// The throw is delayed so this call can return and its reply reach the parent first. An
+        /// unhandled exception terminates the process on .NET Core, and a process that dies mid-reply
+        /// would fail the call rather than deliver the event under test.
+        /// </remarks>
+        public virtual void CrashOnBackgroundThread(string message)
+        {
+            var thread = new Thread(() =>
+            {
+                Thread.Sleep(500);
+                throw new InvalidOperationException(message);
+            })
+            {
+                IsBackground = false,
+                Name = "deliberate-unhandled-exception",
+            };
+            thread.Start();
+        }
+
         public virtual string ReadDomainData(string key) => AppDomainSlot.Read(key);
 
         public virtual string WhereAmI() => Assembly.GetExecutingAssembly().Location;
@@ -52,6 +82,9 @@ namespace Net4x.AppDomains.Tests
         public static void MarkVisited() => AppDomainSlot.Write("callback", "visited-in-" + Process.GetCurrentProcess().Id);
 
         public static void Throw() => throw new InvalidOperationException("callback failed on purpose");
+
+        /// <summary>Kills the domain from inside a call the parent is waiting on.</summary>
+        public static void Suicide() => Environment.FailFast("deliberate domain crash during a domain call");
     }
 
     /// <summary>Process-wide slot the worker and callbacks share.</summary>

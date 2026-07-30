@@ -77,10 +77,20 @@ namespace System.Runtime.Remoting.Messaging
             {
                 if (_methodBase != null) return _methodBase;
 
-                var type = TypeNameHelper.ResolveType(_typeName, throwOnError: true)!;
+                var type = ResolveWireType(_typeName);
+
+                // The contract a call names has to be one a proxy could have been built for, and
+                // ProxyFactory refuses anything non-public. Without this check a caller can name an
+                // internal interface the server type happens to implement and reach its members —
+                // which no client could have called, because no client can see the interface.
+                if (!type.IsPublic && !type.IsNestedPublic)
+                    throw new RemotingException(
+                        $"'{type.FullName}' is not public, so it cannot be a remoting contract: no proxy " +
+                        "could have been built for it, and a call naming it did not come from one.");
+
                 var paramTypes = new Type[_methodSignature.Length];
                 for (var i = 0; i < _methodSignature.Length; i++)
-                    paramTypes[i] = TypeNameHelper.ResolveType(_methodSignature[i], throwOnError: true)!;
+                    paramTypes[i] = ResolveWireType(_methodSignature[i]);
 
                 var resolved = ResolveMethod(type, _methodName, paramTypes, _genericArguments);
                 _methodBase = resolved ?? throw new RemotingException(
@@ -89,10 +99,53 @@ namespace System.Runtime.Remoting.Messaging
             }
         }
 
+        /// <summary>
+        /// Resolves a type named on an incoming message.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// These names arrive with the message and would otherwise reach
+        /// <see cref="Type.GetType(string)"/>, which loads assemblies by name — letting a caller have
+        /// any assembly on the server's probing path loaded, and its module initializer run, before
+        /// dispatch begins. Resolution is therefore restricted to assemblies already loaded. That costs
+        /// nothing legitimate: for the server to hold an object satisfying this contract, the contract's
+        /// assembly is loaded by definition.
+        /// </para>
+        /// <para>
+        /// The deny list applies, so a message cannot name a known code-execution vector as a parameter
+        /// type. The <see cref="Channels.TypeFilterLevel"/> allow list deliberately does not: a
+        /// signature type is looked up, never constructed, and applying it here would reject a perfectly
+        /// ordinary contract whose assembly happens not to be registered. Values still pass through the
+        /// configured level when the serializer reconstructs them.
+        /// </para>
+        /// <para>
+        /// Delegates are permitted for the same reason: naming a delegate type in a signature is not
+        /// reconstructing a delegate instance, and a contract may legitimately take one — DoCallBack
+        /// does.
+        /// </para>
+        /// </remarks>
+        private static Type ResolveWireType(string name)
+        {
+            var type = TypeNameHelper.ResolveType(name, throwOnError: true, allowAssemblyLoad: false)!;
+            Net4x.Runtime.Remoting.Internal.Serialization.TypeFilter.Validate(
+                type, Channels.TypeFilterLevel.Full, allowDelegate: true);
+            return type;
+        }
+
+        /// <summary>
+        /// Finds the method a received message names.
+        /// </summary>
+        /// <remarks>
+        /// Public instance members only. The message names a method and a parameter list, and nothing
+        /// downstream re-checks that the member was part of the published contract — so searching
+        /// non-public or static members would let a caller invoke a server type's private helpers, which
+        /// .NET Framework remoting never did. Explicit interface implementations are still reachable:
+        /// they are found through the interface, and invoking an interface MethodInfo dispatches to
+        /// them.
+        /// </remarks>
         internal static MethodBase? ResolveMethod(Type type, string name, Type[] paramTypes, string[]? genericArgNames)
         {
-            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic |
-                                       BindingFlags.Instance | BindingFlags.Static | BindingFlags.FlattenHierarchy;
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance;
 
             foreach (var candidate in EnumerateMethods(type, name, flags))
             {
@@ -103,7 +156,7 @@ namespace System.Runtime.Remoting.Messaging
                     if (!m.IsGenericMethodDefinition) continue;
                     var genericArgs = new Type[genericArgNames.Length];
                     for (var i = 0; i < genericArgNames.Length; i++)
-                        genericArgs[i] = TypeNameHelper.ResolveType(genericArgNames[i], throwOnError: true)!;
+                        genericArgs[i] = ResolveWireType(genericArgNames[i]);
                     if (m.GetGenericArguments().Length != genericArgs.Length) continue;
                     m = m.MakeGenericMethod(genericArgs);
                 }
@@ -134,11 +187,19 @@ namespace System.Runtime.Remoting.Messaging
                     yield return m;
 
             // Interface contracts: the server type implements the interface, but the call may name the
-            // interface's declaring type. Walk implemented interfaces as a fallback.
+            // interface's declaring type. Walk implemented interfaces as a fallback — this is also what
+            // keeps an explicit implementation reachable, since that is private on the class.
+            //
+            // Public interfaces only. A non-public one cannot be a remoting contract in the first place
+            // (ProxyFactory refuses to proxy it), so reaching its members here would expose something
+            // no client could legitimately have called.
             foreach (var iface in type.GetInterfaces())
+            {
+                if (!iface.IsPublic && !iface.IsNestedPublic) continue;
                 foreach (var m in iface.GetMethods())
                     if (string.Equals(m.Name, name, StringComparison.Ordinal))
                         yield return m;
+            }
         }
 
         public string GetArgName(int index)

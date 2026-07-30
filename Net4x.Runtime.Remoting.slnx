@@ -1,4 +1,10 @@
 <Solution>
+  <Folder Name="/Samples/">
+    <Project Path="samples/Sample.AppDomain/Sample.AppDomain.csproj" />
+    <Project Path="samples/Sample.Client/Sample.Client.csproj" />
+    <Project Path="samples/Sample.Contracts/Sample.Contracts.csproj" />
+    <Project Path="samples/Sample.Server/Sample.Server.csproj" />
+  </Folder>
   <Folder Name="/Solution Items/">
     <File Path=".gitignore" />
     <File Path="Directory.Build.Props" />
@@ -7,19 +13,16 @@
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="Net4x.AppDomain.Tests/Net4x.AppDomain.Tests.csproj" />
+    <Project Path="Net4x.AppDomain.Tests.Runnable/Net4x.AppDomain.Tests.Runnable.csproj" />
     <Project Path="Net4x.Runtime.Remoting.Tests/Net4x.Runtime.Remoting.Tests.csproj" />
   </Folder>
   <Folder Name="/Documentation/">
     <File Path="README.md" />
     <File Path="CLAUDE.md" />
     <File Path="docs/STATUS.md" />
+    <File Path="docs/CODE-REVIEW.md" />
+    <File Path="docs/deviations.md" />
     <File Path="docs/spikes/M0-results.md" />
-  </Folder>
-  <Folder Name="/samples/">
-    <Project Path="samples/Sample.AppDomain/Sample.AppDomain.csproj" />
-    <Project Path="samples/Sample.Client/Sample.Client.csproj" />
-    <Project Path="samples/Sample.Contracts/Sample.Contracts.csproj" />
-    <Project Path="samples/Sample.Server/Sample.Server.csproj" />
   </Folder>
   <Project Path="Net4x.AppDomain.Host/Net4x.AppDomain.Host.csproj" />
   <Project Path="Net4x.AppDomain/Net4x.AppDomain.csproj" Id="dc5a98dc-9bce-45e7-8735-368b7b580e96" />

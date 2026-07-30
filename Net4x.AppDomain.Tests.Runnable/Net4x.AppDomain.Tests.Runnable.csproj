@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A fixture, not a product: ChildAppDomain.ExecuteAssembly needs a real assembly with a real
+       entry point to load from a path and invoke. Kept as its own project because there is no way to
+       produce one from inside the test assembly — Reflection.Emit cannot persist an assembly on
+       net8.0, and the test assembly's own entry point belongs to the VSTest runner. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <AssemblyName>Net4x.AppDomain.Tests.Runnable</AssemblyName>
+    <RootNamespace>Net4x.AppDomains.Tests.Runnable</RootNamespace>
+    <!-- Loaded by Assembly.LoadFrom inside a child domain, so it must depend on nothing but the
+         framework: no deps.json resolution happens on that path. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>
