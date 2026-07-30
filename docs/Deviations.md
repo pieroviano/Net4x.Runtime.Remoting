@@ -102,10 +102,57 @@ Deployments with deep callback chains should raise `ThreadPool.SetMinThreads`. R
 pipeline around `async` would mean abandoning the `IMessageSink` shape that makes this a compatibility
 layer.
 
-### Channel coverage — *not implemented*
+### TLS replaces `secure="true"` — *forced*
 
-Only TCP. `ref="ipc"` and `ref="http"` in a configuration file throw
-`PlatformNotSupportedException` naming the feature. TLS is not wired up.
+.NET Framework's tcp channel had `secure="true"`, which meant SSPI/Negotiate — Windows
+authentication, not TLS. There is no portable equivalent, so encryption is deliberately different and
+deliberately named differently: `TcpChannelSecurity`, a server certificate, and the ordinary
+certificate validation every other .NET client does.
+
+```csharp
+server.Security = TcpChannelSecurity.ForServer(certificate);
+client.Security = TcpChannelSecurity.ForClient("service.example.com");
+```
+
+A client that cannot chain the certificate — a self-signed one in a closed deployment — opts out with
+`ForClientWithoutValidation()`, which is a named setting rather than a validation callback that
+returns true, because the latter is the most common way TLS gets silently disabled.
+
+The transport is stream-based, so this is genuinely a layer: an `SslStream` in front of the socket,
+invisible above it. Plaintext remains the default, as it was.
+
+### The ipc channel is a named pipe — *deliberate*
+
+`IpcChannel` speaks the same framed protocol over `NamedPipeClientStream`/`NamedPipeServerStream`,
+with urls of the form `ipc://portName/objectUri`. It is the better choice for same-machine work: no
+port means nothing is reachable from off the machine, and nothing can collide with or be pre-empted by
+another process binding the same port.
+
+The pipe is created with default security — on Windows, the creating user and administrators.
+Explicit ACLs are not wired up, because `PipeSecurity` lives in a separate package on both target
+frameworks and taking a dependency to express the default would be a poor trade.
+
+### Sink chains are message-level only — *deliberate*
+
+.NET Framework had two chains: `IMessageSink` for messages, and `IClientChannelSink` for the raw bytes
+underneath, joined by a formatter sink. Only the message chain exists here, via `IClientSinkProvider`
+and `IServerSinkProvider`.
+
+A byte-level chain would make the wire format a public contract, and this library reserves the right
+to change it — the format is an implementation detail shared by two ends that are recompiled together.
+What that costs is sinks that compress or encrypt the payload; encryption is covered above. What it
+keeps is everything sinks are actually used for: logging, timing, retries, call-context propagation,
+failure injection, and answering a call without going to the transport at all.
+
+Providers are accepted where .NET Framework accepted them — the `sinkProvider` parameters on the
+channel constructors, which previously took an argument and ignored it. Something that is not a
+provider is now rejected at construction rather than silently dropped.
+
+### Channel coverage — *partly out of scope*
+
+TCP and IPC. `ref="http"` in a configuration file throws `PlatformNotSupportedException`: SOAP
+serialization has no supported equivalent off .NET Framework, and the message names `tcp` and `ipc` as
+the alternatives.
 
 ---
 

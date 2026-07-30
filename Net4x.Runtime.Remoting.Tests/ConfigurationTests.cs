@@ -164,17 +164,56 @@ namespace Net4x.Runtime.Remoting.Tests
         }
 
         [Fact]
-        public void An_unimplemented_channel_says_which_one()
+        public void An_unimplemented_channel_says_which_one_and_why()
         {
             Write(@"
 <configuration>
   <system.runtime.remoting>
-    <application><channels><channel ref='ipc' portName='x' /></channels></application>
+    <application><channels><channel ref='http' /></channels></application>
   </system.runtime.remoting>
 </configuration>");
 
             var ex = Assert.Throws<PlatformNotSupportedException>(() => RemotingConfiguration.Configure(_file));
+            Assert.Contains("http", ex.Message);
+            Assert.Contains("tcp", ex.Message);      // names what to use instead
             Assert.Contains("ipc", ex.Message);
+        }
+
+        [Fact]
+        public void An_ipc_channel_can_be_configured_from_a_file()
+        {
+            var portName = "net4x-config-" + Guid.NewGuid().ToString("N");
+            Write($@"
+<configuration>
+  <system.runtime.remoting>
+    <application>
+      <channels><channel ref='ipc' portName='{portName}' /></channels>
+    </application>
+  </system.runtime.remoting>
+</configuration>");
+
+            RemotingConfiguration.Configure(_file);
+
+            var channel = Assert.Single(ChannelServices.RegisteredChannels);
+            var ipc = Assert.IsType<System.Runtime.Remoting.Channels.Ipc.IpcChannel>(channel);
+            Assert.Equal(portName, ipc.PortName);
+        }
+
+        [Fact]
+        public void An_ipc_channel_without_a_port_name_is_send_only()
+        {
+            Write(@"
+<configuration>
+  <system.runtime.remoting>
+    <application><channels><channel ref='ipc' /></channels></application>
+  </system.runtime.remoting>
+</configuration>");
+
+            RemotingConfiguration.Configure(_file);
+
+            var ipc = Assert.IsType<System.Runtime.Remoting.Channels.Ipc.IpcChannel>(
+                Assert.Single(ChannelServices.RegisteredChannels));
+            Assert.Null(ipc.PortName);
         }
 
         [Fact]

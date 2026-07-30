@@ -14,7 +14,29 @@ namespace Net4x.Runtime.Remoting.Internal.Dispatch
     internal static class ServerDispatcher
     {
         /// <summary>The entry point a transport hands raw request bytes to.</summary>
-        public static byte[] HandleRequest(byte[] payload)
+        public static byte[] HandleRequest(byte[] payload) => HandleRequest(payload, DispatchSink.Instance);
+
+        /// <summary>
+        /// Builds the handler a receiver channel gives its connections, with that channel's sinks
+        /// wrapped around dispatch.
+        /// </summary>
+        /// <remarks>
+        /// The chain is built once per channel rather than per call: a provider that allocates
+        /// something expensive should not pay for it on every request, and .NET Framework's chains were
+        /// per-channel too.
+        /// </remarks>
+        public static Func<byte[], byte[]> CreateHandler(
+            System.Runtime.Remoting.Channels.IServerSinkProvider? providers,
+            System.Runtime.Remoting.Channels.IChannelReceiver? channel)
+        {
+            if (providers == null) return HandleRequest;
+
+            var pipeline = System.Runtime.Remoting.Channels.SinkChain.Build(
+                providers, channel, DispatchSink.Instance);
+            return payload => HandleRequest(payload, pipeline);
+        }
+
+        private static byte[] HandleRequest(byte[] payload, IMessageSink pipeline)
         {
             var formatter = CreateFormatter();
 
@@ -31,8 +53,29 @@ namespace Net4x.Runtime.Remoting.Internal.Dispatch
                 return formatter.SerializeToArray(new ReturnMessage(ex, null));
             }
 
-            var response = Dispatch(request);
+            var response = pipeline.SyncProcessMessage(request)
+                           ?? new ReturnMessage(
+                               new RemotingException("A server sink returned no reply."),
+                               request as IMethodCallMessage);
+
             return formatter.SerializeToArray(response);
+        }
+
+        /// <summary>The bottom of the server chain: run the call.</summary>
+        private sealed class DispatchSink : IMessageSink
+        {
+            public static readonly DispatchSink Instance = new();
+
+            public IMessageSink? NextSink => null;
+
+            public IMessage? SyncProcessMessage(IMessage msg) => Dispatch(msg);
+
+            public IMessageCtrl? AsyncProcessMessage(IMessage msg, IMessageSink? replySink)
+            {
+                var reply = Dispatch(msg);
+                replySink?.SyncProcessMessage(reply);
+                return null;
+            }
         }
 
         public static IMessage Dispatch(IMessage message)

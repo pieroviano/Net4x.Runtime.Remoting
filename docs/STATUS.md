@@ -4,7 +4,7 @@ Last verified 2026-07-30, from a clean build (all `bin`/`obj` deleted first). 0 
 
 | Suite | Result |
 |---|---|
-| `Net4x.Runtime.Remoting.Tests` | **115 passed / 0 failed** |
+| `Net4x.Runtime.Remoting.Tests` | **144 passed / 0 failed** |
 | `Net4x.AppDomain.Tests` | **49 passed / 0 failed** (each spawns real child processes) |
 | Cross-process remoting sample | **17 checks passed / 0 failed** |
 | AppDomain replacement sample | **24 checks passed / 0 failed** |
@@ -91,6 +91,9 @@ pwsh -File samples/run-appdomain-sample.ps1
 | Arrays: SZ, jagged, multi-dimensional, non-zero lower bound | done |
 | `TypeFilterLevel.Low` default + gadget deny list | done |
 | TCP channel: framed, duplex, multiplexed, pooled | done |
+| TLS on the TCP channel (`TcpChannelSecurity`) | done |
+| IPC channel over named pipes (`IpcChannel`) | done |
+| Custom sink chains (`IClientSinkProvider` / `IServerSinkProvider`) | done, message level — see deviations |
 | `.config` `<system.runtime.remoting>` parsing | done |
 | Leases, sponsors, `ClientSponsor`, lease reaper | done |
 | `CallContext` logical/thread data | done, flow across the wire verified |
@@ -100,12 +103,11 @@ pwsh -File samples/run-appdomain-sample.ps1
 
 | Area | Notes |
 |---|---|
-| IPC (named pipe) channel | `ref="ipc"` in config throws a clear `PlatformNotSupportedException` |
-| HTTP / SOAP channel | out of scope per plan §1 |
-| Roslyn analyzers NRR001–NRR004 | planned M3 deliverable; the runtime guards exist, the build-time ones do not |
-| Parity harness (net472 vs net8) | planned M9; the highest-value remaining item |
-| Custom sink chains (`IClientChannelSink` etc.) | interfaces exist; only the terminal formatter/transport sink is implemented |
-| TLS on the TCP channel | `SslStream` is available on both TFMs; not wired up |
+| HTTP / SOAP channel | **out of scope, deliberately.** SOAP serialization has no supported equivalent off .NET Framework, and `ref="http"` throws naming `tcp` and `ipc` as the alternatives |
+| Byte-level sink chains (`IClientChannelSink`) | out of scope: it would make the wire format a public contract. Message-level sinks cover what sinks are used for — see `docs/deviations.md` |
+| Roslyn analyzers NRR001–NRR004 | not started. Only NRR002 is specified anywhere (a code comment in `RemotingActivator`); NRR001, NRR003 and NRR004 are named but never defined, so the rule set needs designing before it can be built |
+| Parity harness (net472 vs net8) | not started. `net472` reference assemblies are present on the build machine, so it is buildable; it needs a shared contract assembly and a test body run twice, once against real `System.Runtime.Remoting` |
+| Named-pipe ACLs | the pipe uses default security. `PipeSecurity` is a separate package on both TFMs |
 
 ---
 
@@ -243,7 +245,7 @@ output-dependent ones.
 
 ```powershell
 dotnet build Net4x.Runtime.Remoting.slnx -c Release                            # everything, both TFMs
-dotnet test  Net4x.Runtime.Remoting.Tests/Net4x.Runtime.Remoting.Tests.csproj  # 115 tests
+dotnet test  Net4x.Runtime.Remoting.Tests/Net4x.Runtime.Remoting.Tests.csproj  # 144 tests
 dotnet test  Net4x.AppDomain.Tests/Net4x.AppDomain.Tests.csproj                # 49 tests, real processes
 pwsh -File   samples/run-cross-process-sample.ps1                              # 17 cross-process checks
 pwsh -File   samples/run-appdomain-sample.ps1                                  # 24 domain checks

@@ -204,7 +204,9 @@ namespace Net4x.Runtime.Remoting.Tests
             // Port 1 is reserved and nothing listens there.
             var svc = (IOrderService)RemotingServices.Connect(typeof(IOrderService), "tcp://localhost:1/orders.rem");
 
-            var ex = Assert.Throws<RemotingException>(() => svc.Ping());
+            // A socket that will not open is a connection failure, and says so by its type: a caller
+            // can tell "nothing is there" from "it answered and refused".
+            var ex = Assert.Throws<RemotingConnectionException>(() => svc.Ping());
             Assert.Contains("Cannot reach", ex.Message);
         }
 

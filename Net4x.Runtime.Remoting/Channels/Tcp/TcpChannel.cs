@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.Remoting.Messaging;
@@ -21,72 +22,40 @@ namespace System.Runtime.Remoting.Channels.Tcp
             => url != null && url.StartsWith("tcp://", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// Pools outbound connections. One connection per endpoint carries every call to that endpoint,
-    /// multiplexed by correlation id.
-    /// </summary>
+    /// <summary>Opens outbound tcp connections, pooled per endpoint by <see cref="ConnectionPool"/>.</summary>
     internal static class TcpConnectionPool
     {
-        private static readonly ConcurrentDictionary<string, FramedConnection> Pool =
-            new(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>
-        /// One lock per endpoint, so that dialing one host does not hold up calls to any other.
-        /// </summary>
-        /// <remarks>
-        /// The connect below blocks, and an unresponsive address takes the full OS timeout — around
-        /// twenty seconds on Windows. Under a single process-wide lock that stalled the first call to
-        /// every other endpoint too. These are never removed, but there is one per host:port ever
-        /// contacted, which is bounded by the deployment rather than by traffic.
-        /// </remarks>
-        private static readonly ConcurrentDictionary<string, object> DialLocks =
-            new(StringComparer.OrdinalIgnoreCase);
-
         public static FramedConnection Get(string host, int port)
+            => Get(host, port, TcpChannelSecurity.None);
+
+        public static FramedConnection Get(string host, int port, TcpChannelSecurity security)
         {
-            var key = host + ":" + port;
+            // The key includes the security mode: a plaintext connection and a TLS one to the same
+            // host:port are different endpoints, and handing a caller the wrong one would either fail
+            // to negotiate or silently drop the protection they asked for.
+            var key = security.IsSecure ? $"tcps://{host}:{port}" : $"tcp://{host}:{port}";
 
-            if (Pool.TryGetValue(key, out var existing) && existing.IsOpen) return existing;
+            return ConnectionPool.Get(key, () => Dial(host, port, security), key);
+        }
 
-            lock (DialLocks.GetOrAdd(key, static _ => new object()))
+        private static Stream Dial(string host, int port, TcpChannelSecurity security)
+        {
+            TcpClient client;
+            try
             {
-                if (Pool.TryGetValue(key, out existing) && existing.IsOpen) return existing;
-
-                Pool.TryRemove(key, out _);
-
-                TcpClient client;
-                try
-                {
-                    client = new TcpClient { NoDelay = true };
-                    client.Connect(host, port);
-                }
-                catch (SocketException ex)
-                {
-                    throw new RemotingException(
-                        $"Cannot reach the remoting endpoint at tcp://{host}:{port}. {ex.Message}", ex);
-                }
-
-                // The outbound connection also serves incoming calls: that is how a server calls back
-                // into a client-supplied MarshalByRefObject without the client listening on a port.
-                var connection = new FramedConnection(
-                    client.GetStream(), ServerDispatcher.HandleRequest, $"tcp://{host}:{port}");
-
-                connection.Closed += c => Pool.TryRemove(key, out _);
-                Pool[key] = connection;
-                return connection;
+                client = new TcpClient { NoDelay = true };
+                client.Connect(host, port);
             }
+            catch (SocketException ex)
+            {
+                throw new RemotingConnectionException(
+                    $"Cannot reach the remoting endpoint at tcp://{host}:{port}. {ex.Message}", ex);
+            }
+
+            return security.IsSecure ? security.AuthenticateAsClient(client.GetStream(), host) : client.GetStream();
         }
 
-        /// <summary>
-        /// Closes every pooled outbound connection. Called when the last channel is unregistered:
-        /// the pool is static and keyed by endpoint, so nothing else ties a connection to the channel
-        /// that happened to create it.
-        /// </summary>
-        public static void CloseAll()
-        {
-            foreach (var kv in Pool) kv.Value.Dispose();
-            Pool.Clear();
-        }
+        public static void CloseAll() => ConnectionPool.CloseAll();
     }
 
     /// <summary>
@@ -96,11 +65,13 @@ namespace System.Runtime.Remoting.Channels.Tcp
     {
         private readonly string _host;
         private readonly int _port;
+        private readonly TcpChannelSecurity _security;
 
-        public TcpClientTransportSink(string host, int port)
+        public TcpClientTransportSink(string host, int port, TcpChannelSecurity security)
         {
             _host = host;
             _port = port;
+            _security = security;
         }
 
         public IMessageSink? NextSink => null;
@@ -113,7 +84,7 @@ namespace System.Runtime.Remoting.Channels.Tcp
             var formatter = ServerDispatcher.CreateFormatter();
             var payload = formatter.SerializeToArray(msg);
 
-            var connection = TcpConnectionPool.Get(_host, _port);
+            var connection = TcpConnectionPool.Get(_host, _port, _security);
             var response = connection.SendRequest(payload, Timeout);
 
             return formatter.DeserializeFromArray(response, 0, response.Length) as IMessage
@@ -129,7 +100,7 @@ namespace System.Runtime.Remoting.Channels.Tcp
             if (replySink == null)
             {
                 // A one-way call: fire the frame and do not wait for, or expect, a reply.
-                TcpConnectionPool.Get(_host, _port).SendOneWay(payload);
+                TcpConnectionPool.Get(_host, _port, _security).SendOneWay(payload);
                 return null;
             }
 
@@ -147,13 +118,23 @@ namespace System.Runtime.Remoting.Channels.Tcp
     {
         public TcpClientChannel() { }
 
-        public TcpClientChannel(string? name, object? sinkProvider) => ChannelName = name ?? TcpScheme.Name;
+        public TcpClientChannel(string? name, object? sinkProvider)
+        {
+            ChannelName = name ?? TcpScheme.Name;
+            SinkProvider = SinkChain.Coerce<IClientSinkProvider>(sinkProvider, nameof(sinkProvider));
+        }
+
+        /// <summary>Sinks wrapped around the transport, outermost first. Null for none.</summary>
+        public IClientSinkProvider? SinkProvider { get; set; }
 
         public string ChannelName { get; private set; } = TcpScheme.Name;
         public int ChannelPriority { get; private set; } = 1;
 
         /// <summary>Per-call timeout applied to sinks this channel creates.</summary>
         public TimeSpan Timeout { get; set; } = TimeSpan.FromMinutes(2);
+
+        /// <summary>TLS settings for connections this channel opens. Plaintext by default.</summary>
+        public TcpChannelSecurity Security { get; set; } = TcpChannelSecurity.None;
 
         public string? Parse(string url, out string? objectURI)
         {
@@ -171,7 +152,8 @@ namespace System.Runtime.Remoting.Channels.Tcp
             if (!RemotingUrl.TryParse(url, out _, out var host, out var port, out var obj)) return null;
 
             objectURI = obj;
-            return new TcpClientTransportSink(host, port) { Timeout = Timeout };
+            var transport = new TcpClientTransportSink(host, port, Security) { Timeout = Timeout };
+            return SinkChain.Build(SinkProvider, this, url, transport);
         }
     }
 
@@ -186,11 +168,20 @@ namespace System.Runtime.Remoting.Channels.Tcp
 
         public TcpServerChannel(int port) : this(null, port) { }
 
-        public TcpServerChannel(string? name, int port)
+        public TcpServerChannel(string? name, int port) : this(name, port, null) { }
+
+        public TcpServerChannel(string? name, int port, object? sinkProvider)
         {
             ChannelName = name ?? TcpScheme.Name;
             _port = port;
+            SinkProvider = SinkChain.Coerce<IServerSinkProvider>(sinkProvider, nameof(sinkProvider));
         }
+
+        /// <summary>Sinks wrapped around dispatch, outermost first. Null for none.</summary>
+        public IServerSinkProvider? SinkProvider { get; set; }
+
+        /// <summary>Built once, on the first accepted connection, so the chain is per channel.</summary>
+        private Lazy<Func<byte[], byte[]>> _handler = null!;
 
         public string ChannelName { get; }
         public int ChannelPriority { get; } = 1;
@@ -206,6 +197,15 @@ namespace System.Runtime.Remoting.Channels.Tcp
         /// machine — a child application domain, for instance, whose objects are private to its parent.
         /// </remarks>
         public IPAddress BindAddress { get; set; } = IPAddress.Any;
+
+        /// <summary>
+        /// TLS settings for connections this channel accepts. Plaintext by default.
+        /// </summary>
+        /// <remarks>
+        /// Must be set before <c>StartListening</c>: a channel cannot start requiring TLS half way
+        /// through, and a client that negotiated plaintext cannot be upgraded.
+        /// </remarks>
+        public TcpChannelSecurity Security { get; set; } = TcpChannelSecurity.None;
 
         /// <summary>The port actually bound. Differs from the requested port when 0 was requested.</summary>
         public int Port => _port;
@@ -231,6 +231,9 @@ namespace System.Runtime.Remoting.Channels.Tcp
             lock (_sync)
             {
                 if (_listener != null) return;
+
+                _handler = new Lazy<Func<byte[], byte[]>>(
+                    () => ServerDispatcher.CreateHandler(SinkProvider, this));
 
                 _listener = new TcpListener(BindAddress, _port);
                 _listener.Start();
@@ -259,13 +262,34 @@ namespace System.Runtime.Remoting.Channels.Tcp
 
                 client.NoDelay = true;
 
-                var connection = new FramedConnection(
-                    client.GetStream(), ServerDispatcher.HandleRequest,
-                    $"tcp://{client.Client.RemoteEndPoint}");
-
-                lock (_sync) _connections.Add(connection);
-                connection.Closed += c => { lock (_sync) _connections.Remove(c); };
+                // Negotiation happens off the accept loop: a client that opens a socket and then says
+                // nothing would otherwise stall every other client waiting to be accepted.
+                _ = Task.Run(() => AcceptOne(client));
             }
+        }
+
+        private void AcceptOne(TcpClient client)
+        {
+            Stream stream;
+            try
+            {
+                stream = Security.IsSecure
+                    ? Security.AuthenticateAsServer(client.GetStream())
+                    : client.GetStream();
+            }
+            catch (Exception)
+            {
+                // A peer that cannot negotiate is not an error for this endpoint; it is one refused
+                // client. The listener carries on.
+                try { client.Dispose(); } catch { /* nothing further to do */ }
+                return;
+            }
+
+            var connection = new FramedConnection(
+                stream, _handler.Value, $"tcp://{client.Client.RemoteEndPoint}");
+
+            lock (_sync) _connections.Add(connection);
+            connection.Closed += c => { lock (_sync) _connections.Remove(c); };
         }
 
         public void StopListening(object? data)
@@ -302,6 +326,19 @@ namespace System.Runtime.Remoting.Channels.Tcp
             if (port > 0) _server = new TcpServerChannel(port);
         }
 
+        /// <summary>
+        /// TLS settings, applied to both halves. Set before registering the channel.
+        /// </summary>
+        public TcpChannelSecurity Security
+        {
+            get => _client.Security;
+            set
+            {
+                _client.Security = value;
+                if (_server != null) _server.Security = value;
+            }
+        }
+
         public TcpChannel(IDictionary? properties, object? clientSinkProvider, object? serverSinkProvider)
         {
             _client = new TcpClientChannel();
@@ -315,7 +352,8 @@ namespace System.Runtime.Remoting.Channels.Tcp
             }
 
             ChannelName = name ?? TcpScheme.Name;
-            if (port > 0) _server = new TcpServerChannel(name, port);
+            _client.SinkProvider = SinkChain.Coerce<IClientSinkProvider>(clientSinkProvider, nameof(clientSinkProvider));
+            if (port > 0) _server = new TcpServerChannel(name, port, serverSinkProvider);
         }
 
         public string ChannelName { get; } = TcpScheme.Name;

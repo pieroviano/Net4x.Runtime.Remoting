@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.Remoting;
 using System.Runtime.Remoting.Channels;
+using System.Runtime.Remoting.Channels.Ipc;
 using System.Runtime.Remoting.Channels.Tcp;
 using System.Runtime.Remoting.Lifetime;
 using System.Xml.Linq;
@@ -120,10 +121,20 @@ namespace Net4x.Runtime.Remoting.Internal.Config
                     return;
 
                 case "ipc":
+                    {
+                        // portName is the ipc equivalent of port, and a listening ipc channel needs one.
+                        var portName = (string?)channel.Attribute("portName");
+                        ChannelServices.RegisterChannel(
+                            string.IsNullOrEmpty(portName) ? new IpcChannel() : new IpcChannel(portName!),
+                            ensureSecurity);
+                        return;
+                    }
+
                 case "http":
                     throw new PlatformNotSupportedException(
-                        $"The '{reference}' channel is not implemented yet in this build. Use ref=\"tcp\", or " +
-                        "supply a custom channel with the 'type' attribute.");
+                        "The 'http' channel is not implemented in this build, and is out of scope: SOAP " +
+                        "serialization has no supported equivalent off .NET Framework. Use ref=\"tcp\" or " +
+                        "ref=\"ipc\", or supply a custom channel with the 'type' attribute.");
 
                 default:
                     throw new RemotingException(
