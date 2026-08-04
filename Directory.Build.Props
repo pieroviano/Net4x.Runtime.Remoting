@@ -8,8 +8,8 @@
          this package should actually be versioned as. -->
 		<VersionPrefix Condition="'$(VersionPrefix)' == ''">1.0.0</VersionPrefix>
 		<VersionPrefix Condition="$(VersionPrefix.Contains('..')) or $(VersionPrefix.StartsWith('.'))">1.0.0</VersionPrefix>
-		<VersionSuffix Condition="'$(Configuration)'!='Release'">0</VersionSuffix>
-		<VersionSuffix Condition="'$(Configuration)'=='Release'">0</VersionSuffix>
+		<VersionSuffix Condition="'$(Configuration)'!='Release'">1</VersionSuffix>
+		<VersionSuffix Condition="'$(Configuration)'=='Release'">1</VersionSuffix>
 		<SolutionDir Condition="'$(SolutionDir)'==''">$(MSBuildThisFileDirectory)</SolutionDir>
 		<MinimalDirectoryNuGetProps>true</MinimalDirectoryNuGetProps>
 	</PropertyGroup>

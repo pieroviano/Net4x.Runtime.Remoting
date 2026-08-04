@@ -8,12 +8,15 @@
     tools/ to the output directory at all, so without this target a consumer would get a host that
     cannot start.
 
-    The layout matches what HostLocator probes: "<output>/tools/net8.0/Net4x.AppDomain.Host.dll".
+    The layout matches what HostLocator probes: "<output>/tools/<tfm>/Net4x.AppDomain.Host.dll". Every
+    framework the host was built for is copied, not just one — HostLocator picks the build that matches
+    the consumer's runtime, and a child on an older runtime than its parent cannot resolve the parent's
+    types at all.
   -->
   <ItemGroup>
-    <_Net4xAppDomainHostFiles Include="$(MSBuildThisFileDirectory)../tools/net8.0/**/*" />
+    <_Net4xAppDomainHostFiles Include="$(MSBuildThisFileDirectory)../tools/**/*" />
     <None Include="@(_Net4xAppDomainHostFiles)"
-          Link="tools/net8.0/%(RecursiveDir)%(Filename)%(Extension)"
+          Link="tools/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           Visible="false"
           Pack="false" />

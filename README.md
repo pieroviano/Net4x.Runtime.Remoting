@@ -1,6 +1,6 @@
 # Net4x.Runtime.Remoting
 
-Bringing two .NET Framework-only capabilities to **.NET Standard 2.0** and **.NET 8+**:
+Bringing two .NET Framework-only capabilities to **.NET Standard 2.0**, **.NET 8** and **.NET 10**:
 
 | Package | Replaces | What it gives you |
 |---|---|---|
@@ -17,7 +17,8 @@ still exist and throw at runtime — so a few call sites must change. Every one 
 ## 1. Remoting
 
 `AppDomain.CreateDomain`, `RemotingConfiguration.RegisterWellKnownServiceType` and friends compile on
-.NET 8 today and throw `PlatformNotSupportedException` when you run them. These packages make them work.
+modern .NET today and throw `PlatformNotSupportedException` when you run them. These packages make them
+work.
 
 ### Before (.NET Framework)
 
@@ -138,7 +139,7 @@ domain.Unload()                                       // was: AppDomain.Unload(d
 
 | Classic | Replacement |
 |---|---|
-| `AppDomainSetup` | `AppDomainSetup2` — same property names; the platform owns the original type on .NET 8 |
+| `AppDomainSetup` | `AppDomainSetup2` — same property names; the platform owns the original type on modern .NET |
 | `domain.Load(name)` → `Assembly` | `domain.LoadAssembly(name)` → `AssemblyName` |
 | `domain.GetAssemblies()` → `Assembly[]` | `domain.GetLoadedAssemblies()` → `AssemblyName[]` |
 | `AssemblyResolve` returning `Assembly` | `AssemblyResolve` returning a path or raw bytes |
@@ -209,8 +210,13 @@ at every level — including at `Full`, which .NET Framework did not do.
 delivers the host program, one process of which is started per domain. It has to be a separate package
 because NuGet never copies a `tools/` folder into your output directory, and a bare executable in `lib/`
 would arrive without the `runtimeconfig.json` that `dotnet exec` needs to start it. The host package
-carries build targets that place the complete host at `tools/net8.0/` **in your output folder**, which is
-where the launcher looks.
+carries build targets that place the complete host at `tools/net8.0/` and `tools/net10.0/` **in your
+output folder**, which is where the launcher looks.
+
+Both builds are deployed and the launcher picks the one matching the runtime your application is on:
+exact match, then the closest older build, then a newer one. A host older than its parent cannot load the
+parent's assemblies at all, and the failure surfaces as a type-not-found for a type that is plainly there
+— so if you hand-deploy the host, deploy the build for your own framework.
 
 Reference `Net4x.AppDomain` alone and it compiles fine, then throws on the first `CreateChildDomain` with
 a message listing every path it searched.
@@ -224,8 +230,8 @@ If your application is self-contained or single-file and the `dotnet` muxer cann
 Net4x.Runtime.Remoting/        the remoting compatibility layer         (package)
 Net4x.AppDomain/               process-backed application domains       (package)
 Net4x.AppDomain.Host/          the program that IS a child domain       (package, no API)
-Net4x.Runtime.Remoting.Tests/  53 tests
-Net4x.AppDomain.Tests/         24 tests, each spawning real processes
+Net4x.Runtime.Remoting.Tests/  144 tests, run against net8.0 and net10.0
+Net4x.AppDomain.Tests/         49 tests, each spawning real processes, both frameworks
 samples/Sample.Client|Server/  two-process remoting client and server
 samples/Sample.AppDomain/      the AppDomain replacement, end to end
 docs/                          status, spike results, plans
@@ -253,11 +259,16 @@ pwsh -File samples\run-cross-process-sample.ps1
 
 ```powershell
 dotnet build Net4x.Runtime.Remoting.slnx -c Release
-dotnet test  Net4x.Runtime.Remoting.Tests\Net4x.Runtime.Remoting.Tests.csproj    # 53
-dotnet test  Net4x.AppDomain.Tests\Net4x.AppDomain.Tests.csproj                  # 24
-dotnet run   --project samples\Sample.AppDomain -c Release                       # 24 checks
-pwsh -File   samples\run-cross-process-sample.ps1                                # 17 checks
+dotnet test  Net4x.Runtime.Remoting.Tests\Net4x.Runtime.Remoting.Tests.csproj    # 144, per framework
+dotnet test  Net4x.AppDomain.Tests\Net4x.AppDomain.Tests.csproj                  # 49, per framework
+pwsh -File   samples\run-appdomain-sample.ps1                                    # 24 checks, per framework
+pwsh -File   samples\run-cross-process-sample.ps1                                # 17 checks, per framework
 ```
+
+Each of these runs once per target framework — the test projects multi-target net8.0 and net10.0, and both
+sample scripts loop over the two (`-Framework net8.0` runs a single one). That matters for the domain
+tests in particular: a child domain runs the host build for its parent's framework, so testing one
+framework leaves the other's host untested.
 
 Every one of these starts real child processes and compares `Environment.ProcessId` across the boundary,
 so they fail if anything is ever quietly served in-process.

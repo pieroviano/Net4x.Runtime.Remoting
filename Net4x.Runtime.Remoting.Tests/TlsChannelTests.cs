@@ -52,8 +52,12 @@ namespace Net4x.Runtime.Remoting.Tests
             using var created = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
 
-            return new X509Certificate2(created.Export(X509ContentType.Pfx, "t"), "t",
-                X509KeyStorageFlags.Exportable);
+            var pfx = created.Export(X509ContentType.Pfx, "t");
+#if NET9_0_OR_GREATER
+            return X509CertificateLoader.LoadPkcs12(pfx, "t", X509KeyStorageFlags.Exportable);
+#else
+            return new X509Certificate2(pfx, "t", X509KeyStorageFlags.Exportable);
+#endif
         }
 
         private (TcpServerChannel server, int port) StartSecureServer()

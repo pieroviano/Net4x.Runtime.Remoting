@@ -20,6 +20,7 @@
     <File Path="README.md" />
     <File Path="CLAUDE.md" />
     <File Path="docs/STATUS.md" />
+    <File Path="docs/articles/csharpcorner-remoting-and-appdomains-on-net8.md" />
     <File Path="docs/CODE-REVIEW.md" />
     <File Path="docs/deviations.md" />
     <File Path="docs/spikes/M0-results.md" />

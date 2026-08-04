@@ -13,14 +13,18 @@ Two libraries that restore .NET Framework-only capabilities on .NET Standard 2.0
   communicating over the remoting layer.
 
 ```
-Net4x.Runtime.Remoting/        netstandard2.0;net8.0   packable   RootNamespace = System.Runtime.Remoting
-Net4x.AppDomain/               netstandard2.0          packable   RootNamespace = System
-Net4x.AppDomain.Host/          net8.0 exe              ships in tools/ of Net4x.AppDomain
-Net4x.Runtime.Remoting.Tests/  net8.0 xunit            53 tests
-Net4x.AppDomain.Tests/         net8.0 xunit            24 tests, each spawns real child processes
-samples/                       Sample.Contracts / Sample.Server / Sample.Client
+Net4x.Runtime.Remoting/        netstandard2.0;net8.0;net10.0   packable   RootNamespace = System.Runtime.Remoting
+Net4x.AppDomain/               netstandard2.0;net8.0;net10.0   packable   RootNamespace = System
+Net4x.AppDomain.Host/          net8.0;net10.0 exe              ships in tools/<tfm> of Net4x.AppDomain.Host
+Net4x.Runtime.Remoting.Tests/  net8.0;net10.0 xunit            144 tests per framework
+Net4x.AppDomain.Tests/         net8.0;net10.0 xunit            49 tests per framework, each spawns real child processes
+samples/                       net8.0;net10.0                  Sample.Contracts / Sample.Server / Sample.Client / Sample.AppDomain
 docs/                          STATUS.md, spikes/M0-results.md
 ```
+
+Everything that is not netstandard2.0 multi-targets **net8.0 and net10.0**, and every verification step
+below runs once per framework. Keep it that way when adding a project: a child domain runs the host build
+matching its parent's framework, so dropping a framework from the host silently stops testing it.
 
 ## Build and verify
 
@@ -32,14 +36,39 @@ pwsh -File   samples\run-cross-process-sample.ps1        # exit code 0 = all che
 pwsh -File   samples\run-appdomain-sample.ps1            # exit code 0 = all checks passed
 ```
 
-Run all five before claiming a change works. The unit tests alone will not catch a broken
-cross-process path: the samples and the domain tests are the ones that start real processes, and the
-cross-process sample is the only thing that puts the contract in a third assembly — which is what
-catches an over-strict change to type or method resolution.
+Run all five before claiming a change works, and let each one run every framework — the test projects
+multi-target, and both sample scripts loop over net8.0 and net10.0 by default (`-Framework net8.0` runs
+one). A domain test only exercises the host build for its own framework, so testing net10.0 alone leaves
+the net8.0 host untested while still shipping it.
+
+The unit tests alone will not catch a broken cross-process path: the samples and the domain tests are the
+ones that start real processes, and the cross-process sample is the only thing that puts the contract in
+a third assembly — which is what catches an over-strict change to type or method resolution.
 
 ## Non-obvious constraints
 
 These caused real bugs during development. Verify before assuming otherwise.
+
+### The domain host must be at least as new as its parent
+
+A child process cannot load an assembly built for a newer runtime than its own, and the symptom names
+nothing useful: the assembly loads at metadata level and `Assembly.GetType` returns `null`, so you get
+`Type 'X' was not found in assembly 'Y'` for a type that is obviously in it. This is what happens if the
+host staged under `tools/<tfm>` is a stale build for an older framework than the parent.
+
+So: the host multi-targets, `HostLocator` picks the `tools/<tfm>` build matching the running runtime
+(exact, then closest older, then newer), and `DomainController` resolves types with `throwOnError: true`
+so the real load failure is named. Every project that stages the host copies it from
+`bin/$(Configuration)/$(TargetFramework)` into `tools/$(TargetFramework)` — never a fixed moniker.
+
+### MSBuild global properties leak into the staged host build
+
+`Net4x.AppDomain.Tests` and `Sample.AppDomain` build the host through an `<MSBuild>` task. An inner build
+of a multi-targeted project passes its own `TargetFramework` down as a *global* property, and the task
+inherits it — which restricts the host's `Restore` to that one framework and leaves a single-framework
+`project.assets.json` that fails every other inner build with `NETSDK1005`. `RemoveProperties="TargetFramework"`
+on those tasks is what prevents it; the staging targets are also conditioned on `'$(TargetFramework)' != ''`
+so they run per-framework rather than in the outer build, where the property is empty.
 
 ### Type names the platform already owns
 

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
@@ -19,28 +19,38 @@
   <ItemGroup>
     <ProjectReference Include="..\Net4x.AppDomain\Net4x.AppDomain.csproj" />
     <ProjectReference Include="..\Net4x.Runtime.Remoting\Net4x.Runtime.Remoting.csproj" />
-    <!-- Build ordering only. The host is a net8.0 exe and is launched, never referenced. -->
+    <!-- Build ordering only. The host is an exe and is launched, never referenced. -->
   </ItemGroup>
 
-  <!-- HostLocator probes "tools/net8.0" next to the library, so stage the host's whole output there
+  <!-- HostLocator probes "tools/<tfm>" next to the library, so stage the host's whole output there
        (it needs its runtimeconfig.json and deps.json to be executable, not just the dll).
 
+       Built for *this* project's framework, not a fixed one: a child on an older runtime than the
+       tests cannot resolve types out of the test assembly at all, and the only symptom is
+       "type not found in assembly", which names nothing that would lead you here.
+
        The host is built with an explicit MSBuild call rather than a build-ordering ProjectReference:
-       it is a net8.0 exe that we launch and never reference, and a ProjectReference here would also be
+       it is an exe that we launch and never reference, and a ProjectReference here would also be
        removed the next time the NuGet tooling rewrites this file. Without the build, the copy below
        would silently stage nothing and every domain test would fail to start a child. -->
-  <Target Name="StageDomainHost" AfterTargets="Build">
+  <Target Name="StageDomainHost" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
     <!-- Restore as well as Build: the host is not a ProjectReference, so restoring this project does
-         not restore it, and a clean tree would fail with NETSDK1004. -->
+         not restore it, and a clean tree would fail with NETSDK1004.
+
+         RemoveProperties, because an inner build of a multi-targeted project passes its own
+         TargetFramework down as a global property. Inherited, it restricts the host's *restore* to
+         that one framework, and the resulting single-framework assets file then fails every other
+         inner build with NETSDK1005. Dropping it lets the host do its full outer build. -->
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Host\Net4x.AppDomain.Host.csproj"
              Targets="Restore;Build"
-             Properties="Configuration=$(Configuration)" />
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="TargetFramework" />
     <ItemGroup>
-      <DomainHostFiles Include="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Host\bin\$(Configuration)\net8.0\**\*" />
+      <DomainHostFiles Include="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Host\bin\$(Configuration)\$(TargetFramework)\**\*" />
     </ItemGroup>
     <Error Condition="'@(DomainHostFiles)' == ''"
-           Text="Net4x.AppDomain.Host produced no output for $(Configuration); child domains cannot start." />
-    <Copy SourceFiles="@(DomainHostFiles)" DestinationFolder="$(OutDir)tools\net8.0\%(RecursiveDir)" SkipUnchangedFiles="true" />
+           Text="Net4x.AppDomain.Host produced no $(TargetFramework) output for $(Configuration); child domains cannot start. Add $(TargetFramework) to its TargetFrameworks." />
+    <Copy SourceFiles="@(DomainHostFiles)" DestinationFolder="$(OutDir)tools\$(TargetFramework)\%(RecursiveDir)" SkipUnchangedFiles="true" />
   </Target>
 
   <!-- ExecuteAssembly needs an assembly with an entry point that a child domain can load from a path.
@@ -48,15 +58,16 @@
        lets the bare-filename form of ExecuteAssembly resolve it. Built the same explicit way as the
        host above, and for the same two reasons: it is launched rather than referenced, and a
        ProjectReference here would not survive the next NuGet tooling rewrite. -->
-  <Target Name="StageRunnableFixture" AfterTargets="Build">
+  <Target Name="StageRunnableFixture" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Tests.Runnable\Net4x.AppDomain.Tests.Runnable.csproj"
              Targets="Restore;Build"
-             Properties="Configuration=$(Configuration)" />
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="TargetFramework" />
     <ItemGroup>
-      <RunnableFixtureFiles Include="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Tests.Runnable\bin\$(Configuration)\net8.0\Net4x.AppDomain.Tests.Runnable.*" />
+      <RunnableFixtureFiles Include="$(MSBuildThisFileDirectory)..\Net4x.AppDomain.Tests.Runnable\bin\$(Configuration)\$(TargetFramework)\Net4x.AppDomain.Tests.Runnable.*" />
     </ItemGroup>
     <Error Condition="'@(RunnableFixtureFiles)' == ''"
-           Text="Net4x.AppDomain.Tests.Runnable produced no output for $(Configuration); the ExecuteAssembly tests cannot run." />
+           Text="Net4x.AppDomain.Tests.Runnable produced no $(TargetFramework) output for $(Configuration); the ExecuteAssembly tests cannot run." />
     <Copy SourceFiles="@(RunnableFixtureFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 

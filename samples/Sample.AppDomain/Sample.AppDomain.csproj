@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
@@ -16,22 +16,24 @@
     <ProjectReference Include="..\..\Net4x.Runtime.Remoting\Net4x.Runtime.Remoting.csproj" />
   </ItemGroup>
 
-  <!-- Stage the domain host where HostLocator probes for it. Built with an explicit MSBuild call
-       rather than a build-ordering ProjectReference: the host is a net8.0 exe we launch and never
-       reference, and the NuGet tooling strips reference-only ProjectReferences when it rewrites
+  <!-- Stage the domain host where HostLocator probes for it, built for this project's framework: a
+       child on an older runtime cannot resolve types out of this assembly. Built with an explicit
+       MSBuild call rather than a build-ordering ProjectReference: the host is an exe we launch and
+       never reference, and the NuGet tooling strips reference-only ProjectReferences when it rewrites
        this file. Without the build, the copy would silently stage nothing. -->
-  <Target Name="StageDomainHost" AfterTargets="Build">
+  <Target Name="StageDomainHost" AfterTargets="Build" Condition="'$(TargetFramework)' != ''">
     <!-- Restore as well as Build: the host is not a ProjectReference, so restoring this project does
          not restore it, and a clean tree would fail with NETSDK1004. -->
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\..\Net4x.AppDomain.Host\Net4x.AppDomain.Host.csproj"
              Targets="Restore;Build"
-             Properties="Configuration=$(Configuration)" />
+             Properties="Configuration=$(Configuration)"
+             RemoveProperties="TargetFramework" />
     <ItemGroup>
-      <DomainHostFiles Include="$(MSBuildThisFileDirectory)..\..\Net4x.AppDomain.Host\bin\$(Configuration)\net8.0\**\*" />
+      <DomainHostFiles Include="$(MSBuildThisFileDirectory)..\..\Net4x.AppDomain.Host\bin\$(Configuration)\$(TargetFramework)\**\*" />
     </ItemGroup>
     <Error Condition="'@(DomainHostFiles)' == ''"
-           Text="Net4x.AppDomain.Host produced no output for $(Configuration); child domains cannot start." />
-    <Copy SourceFiles="@(DomainHostFiles)" DestinationFolder="$(OutDir)tools\net8.0\%(RecursiveDir)" SkipUnchangedFiles="true" />
+           Text="Net4x.AppDomain.Host produced no $(TargetFramework) output for $(Configuration); child domains cannot start. Add $(TargetFramework) to its TargetFrameworks." />
+    <Copy SourceFiles="@(DomainHostFiles)" DestinationFolder="$(OutDir)tools\$(TargetFramework)\%(RecursiveDir)" SkipUnchangedFiles="true" />
   </Target>
 
 </Project>

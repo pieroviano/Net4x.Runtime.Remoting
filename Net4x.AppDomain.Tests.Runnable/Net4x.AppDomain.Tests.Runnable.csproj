@@ -3,10 +3,13 @@
   <!-- A fixture, not a product: ChildAppDomain.ExecuteAssembly needs a real assembly with a real
        entry point to load from a path and invoke. Kept as its own project because there is no way to
        produce one from inside the test assembly — Reflection.Emit cannot persist an assembly on
-       net8.0, and the test assembly's own entry point belongs to the VSTest runner. -->
+       .NET Core, and the test assembly's own entry point belongs to the VSTest runner.
+
+       Targets the same frameworks as the tests: a child domain loads this into a host built for the
+       parent's runtime, which cannot load an assembly built for a newer one. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>

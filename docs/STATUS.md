@@ -1,13 +1,15 @@
 # Implementation status
 
-Last verified 2026-07-30, from a clean build (all `bin`/`obj` deleted first). 0 errors, 0 warnings.
+Last verified 2026-08-04, from a clean build (all `bin`/`obj` deleted first). 0 errors, 0 warnings.
+Everything that is not `netstandard2.0` multi-targets **net8.0 and net10.0**, and every row below was run
+against both.
 
 | Suite | Result |
 |---|---|
-| `Net4x.Runtime.Remoting.Tests` | **144 passed / 0 failed** |
-| `Net4x.AppDomain.Tests` | **49 passed / 0 failed** (each spawns real child processes) |
-| Cross-process remoting sample | **17 checks passed / 0 failed** |
-| AppDomain replacement sample | **24 checks passed / 0 failed** |
+| `Net4x.Runtime.Remoting.Tests` | **144 passed / 0 failed**, per framework |
+| `Net4x.AppDomain.Tests` | **49 passed / 0 failed**, per framework (each spawns real child processes) |
+| Cross-process remoting sample | **17 checks passed / 0 failed**, per framework |
+| AppDomain replacement sample | **24 checks passed / 0 failed**, per framework |
 
 Three packages build and pack from a clean tree: `Net4x.Runtime.Remoting`, `Net4x.AppDomain`,
 `Net4x.AppDomain.Host`.
@@ -17,7 +19,8 @@ Three packages build and pack from a clean tree: `Net4x.Runtime.Remoting`, `Net4
 `Net4x.AppDomain.Host` is its own package because NuGet never copies a `tools/` folder into a consumer's
 output directory, and a bare executable in `lib/` arrives without the `runtimeconfig.json` that
 `dotnet exec` needs. The host package therefore carries `build/*.targets` which copy the complete host
-into the consumer's output at `tools/net8.0/`, where `HostLocator` looks. **A consumer needs both
+into the consumer's output at `tools/<tfm>/`, where `HostLocator` looks — every framework the host was
+built for, not one, because the launcher has to pick the build matching the consumer's runtime. **A consumer needs both
 `Net4x.AppDomain` and `Net4x.AppDomain.Host`**; with only the former, compilation succeeds and the first
 `CreateChildDomain` throws with the list of paths searched. Verified by building a throwaway consumer
 project against the local feed and inspecting its output directory.
@@ -203,7 +206,7 @@ process dies — an unhandled exception terminates a .NET Core process, and the 
 inside the dying one.
 
 `ExecuteAssembly` needs a real assembly with a real entry point, which the test assembly cannot supply:
-`Reflection.Emit` cannot persist an assembly on net8.0, and the test assembly's own entry point belongs
+`Reflection.Emit` cannot persist an assembly on .NET Core, and the test assembly's own entry point belongs
 to the VSTest runner. `Net4x.AppDomain.Tests.Runnable` is therefore a separate one-file exe, staged
 into the test output directory by `Net4x.AppDomain.Tests.csproj` the same explicit `<MSBuild>` way as
 the domain host, and for the same reason — a `ProjectReference` would not survive the next NuGet
@@ -232,6 +235,8 @@ output-dependent ones.
 | Trailing `\` in a quoted path argument escaped the closing quote | The child's probe path was garbage, so no worker assembly could be loaded |
 | `AssemblyName` marshalled directly | `GetObjectData` throws `PlatformNotSupportedException` off .NET Framework — assembly identities now travel as strings |
 | Parent rejected worker replies at `TypeFilterLevel.Low` | `CreateInstanceAndUnwrap` now allows the worker assembly's types in the parent |
+| `HostLocator` and every staging target hard-coded `tools/net8.0` | Moving the tests to net10.0 left them launching the net8.0 host, which cannot load a net10.0 assembly. `Assembly.GetType` returned `null`, so all 24 activation tests failed with "type not found in assembly" for types that were plainly there. The host now multi-targets, `HostLocator` picks the `tools/<tfm>` build matching the running runtime, and `DomainController` resolves with `throwOnError: true` so the real load failure is named |
+| `<MSBuild>` staging tasks inherited `TargetFramework` as a global property | An inner build restricted the host's `Restore` to one framework; the resulting single-framework `project.assets.json` then failed every other inner build with NETSDK1005. Fixed with `RemoveProperties="TargetFramework"` |
 
 ### Known gaps
 
@@ -251,6 +256,8 @@ pwsh -File   samples/run-cross-process-sample.ps1                              #
 pwsh -File   samples/run-appdomain-sample.ps1                                  # 24 domain checks
 ```
 
-All five, every time. The unit tests alone cannot catch a broken cross-process path, and the
+All five, every time, and each one runs both frameworks: the test projects multi-target, and the sample
+scripts loop over net8.0 and net10.0 unless given `-Framework`. A domain test only exercises the host
+build for its own framework, so running one framework leaves the other's host untested. The unit tests alone cannot catch a broken cross-process path, and the
 cross-process sample is the only thing that puts the contract in a third assembly — which is what
 catches an over-strict change to type or method resolution.

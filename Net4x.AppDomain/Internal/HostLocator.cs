@@ -78,32 +78,94 @@ namespace Net4x.AppDomains.Internal
         }
 
         private static IEnumerable<string> AppHostCandidates(List<string> attempted)
+            => Candidates(HostName + (IsWindows ? ".exe" : string.Empty), attempted);
+
+        private static IEnumerable<string> HostDllCandidates(List<string> attempted)
+            => Candidates(HostName + ".dll", attempted);
+
+        private static IEnumerable<string> Candidates(string fileName, List<string> attempted)
         {
-            var exeName = HostName + (IsWindows ? ".exe" : string.Empty);
             foreach (var root in SearchRoots())
             {
-                foreach (var relative in new[] { exeName, Path.Combine("tools", "net8.0", exeName) })
+                var bare = Path.Combine(root, fileName);
+                attempted.Add(bare);
+                yield return bare;
+
+                foreach (var moniker in ToolsMonikers(root))
                 {
-                    var full = Path.Combine(root, relative);
+                    var full = Path.Combine(root, "tools", moniker, fileName);
                     attempted.Add(full);
                     yield return full;
                 }
             }
         }
 
-        private static IEnumerable<string> HostDllCandidates(List<string> attempted)
+        /// <summary>
+        /// The <c>tools/&lt;tfm&gt;</c> subdirectories under <paramref name="root"/>, best match first.
+        /// </summary>
+        /// <remarks>
+        /// The host is shipped once per target framework, and a child running an older runtime than the
+        /// parent cannot load the parent's assemblies at all — the types simply fail to resolve, which
+        /// surfaces as "type not found in assembly" rather than anything that names the real cause. So
+        /// the runtime the parent is on decides the order: an exact match, then the closest older host,
+        /// and only then a newer one.
+        ///
+        /// Enumerated rather than computed because the parent is netstandard2.0 and cannot know which
+        /// monikers the host was actually built for.
+        /// </remarks>
+        private static IEnumerable<string> ToolsMonikers(string root)
         {
-            var dllName = HostName + ".dll";
-            foreach (var root in SearchRoots())
+            var tools = Path.Combine(root, "tools");
+            if (!Directory.Exists(tools))
             {
-                foreach (var relative in new[] { dllName, Path.Combine("tools", "net8.0", dllName) })
-                {
-                    var full = Path.Combine(root, relative);
-                    attempted.Add(full);
-                    yield return full;
-                }
+                // Nothing to enumerate, but the caller still records what it looked for.
+                yield return "net" + RunningVersion.Major + ".0";
+                yield break;
             }
+
+            var running = RunningVersion;
+            var older = new List<KeyValuePair<Version, string>>();
+            var newer = new List<KeyValuePair<Version, string>>();
+
+            foreach (var directory in Directory.GetDirectories(tools))
+            {
+                var name = Path.GetFileName(directory);
+                var version = ParseMoniker(name);
+                if (version == null) continue;
+
+                (version <= running ? older : newer).Add(
+                    new KeyValuePair<Version, string>(version, name));
+            }
+
+            older.Sort((a, b) => b.Key.CompareTo(a.Key));   // newest usable first
+            newer.Sort((a, b) => a.Key.CompareTo(b.Key));   // least excessive first
+
+            foreach (var entry in older) yield return entry.Value;
+            foreach (var entry in newer) yield return entry.Value;
         }
+
+        /// <summary>Parses <c>net8.0</c> / <c>netcoreapp3.1</c>; null for anything else.</summary>
+        private static Version? ParseMoniker(string name)
+        {
+            var digits = name.StartsWith("netcoreapp", StringComparison.OrdinalIgnoreCase)
+                ? name.Substring("netcoreapp".Length)
+                : name.StartsWith("net", StringComparison.OrdinalIgnoreCase)
+                    ? name.Substring("net".Length)
+                    : null;
+
+            if (digits == null || digits.Length == 0) return null;
+
+            // net472 and friends are .NET Framework monikers; the host is never built for one.
+            if (digits.IndexOf('.') < 0) return null;
+
+            return Version.TryParse(digits, out var version) ? version : null;
+        }
+
+        /// <summary>
+        /// The runtime the parent process is on. On .NET Core 3.0 and later this is the real runtime
+        /// version; on .NET Framework it is 4.x, which correctly ranks every host build as "newer".
+        /// </summary>
+        private static Version RunningVersion => Environment.Version;
 
         /// <summary>
         /// Locates the dotnet muxer. Ordered most to least reliable; a self-contained or single-file

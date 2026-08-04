@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Remoting;
@@ -61,10 +62,22 @@ namespace Net4x.AppDomains.Host
 
         private object Instantiate(Assembly assembly, string typeName, object?[]? args)
         {
-            var type = assembly.GetType(typeName, throwOnError: false)
-                ?? throw new TypeLoadException(
-                    $"Type '{typeName}' was not found in assembly '{assembly.GetName().Name}' " +
-                    $"inside domain '{FriendlyName}'.");
+            // throwOnError, so a type whose *dependencies* fail to resolve says which one. Swallowing
+            // that produces a bare "type not found", which is what a host built for an older runtime
+            // than its parent looks like — and that named nothing that led back to the real cause.
+            Type type;
+            try
+            {
+                type = assembly.GetType(typeName, throwOnError: true)!;
+            }
+            catch (Exception ex) when (ex is TypeLoadException or FileNotFoundException or FileLoadException or BadImageFormatException)
+            {
+                throw new TypeLoadException(
+                    $"Type '{typeName}' could not be loaded from assembly '{assembly.GetName().Name}' " +
+                    $"inside domain '{FriendlyName}' (host runtime {Environment.Version}). " +
+                    "If the parent targets a newer framework than the host, the host must be built for " +
+                    "that framework too — see tools/<tfm> next to Net4x.AppDomain.dll.", ex);
+            }
 
             // Application types must be deserializable on the way back to the parent.
             RemotingConfiguration.AllowAssembly(assembly);
