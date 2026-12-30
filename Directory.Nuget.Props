@@ -16,7 +16,7 @@
         <DirectoryNuGet>true</DirectoryNuGet>
         <VersionBuildSuffix Condition="'$(VersionBuildSuffix)'==''">*</VersionBuildSuffix>
         <!-- PackageReference in the three packable projects, and the path they import from. -->
-        <NuGetUtilityVersion Condition="'$(NuGetUtilityVersion)'==''">1.0.13</NuGetUtilityVersion>
+        <NuGetUtilityVersion Condition="'$(NuGetUtilityVersion)'==''">1.0.23</NuGetUtilityVersion>
         <NuGetPackageRoot Condition="'$(NuGetPackageRoot)'=='' and '$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Windows)))' == 'true'">$(USERPROFILE)\.nuget\packages\</NuGetPackageRoot>
         <NuGetPackageRoot Condition="'$(NuGetPackageRoot)'=='' and '$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Windows)))' != 'true'">~/.nuget/packages/</NuGetPackageRoot>
         <!-- Net4x.Runtime.Remoting: System.Buffers, netstandard2.0 only. -->
@@ -26,7 +26,7 @@
              members named on the wire, unbounded graphs, static delegates below TypeFilterLevel.Full.
              Each is listed in docs/deviations.md; together they are not a patch. -->
         <Net4xRuntimeRemotingVersion>2.0.0</Net4xRuntimeRemotingVersion>
-        <NuGetUtilityVersion>1.0.13</NuGetUtilityVersion>
+        <NuGetUtilityVersion>1.0.23</NuGetUtilityVersion>
         <!-- Unreferenced in this repository, but NuGet.Utility.props adds a PackageReference to Obfuscar
              at this version for Release builds unless DontObfuscate is set. Removing it leaves that
              reference with an empty version on any machine that does not set it. -->
